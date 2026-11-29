@@ -68,19 +68,20 @@ class AgentOrchestrator:
                 logger.exception("Agent loop crashed; falling back to legacy pipeline")
                 result = None
             if result is not None and result.text:
-                await self._remember_turn(session_id, stored_text or user_text, result.text, result.steps)
-                last_tool = result.steps[-1].name if result.steps else None
+                used = [*getattr(result, "prefetched", []), *result.steps]
+                await self._remember_turn(session_id, stored_text or user_text, result.text, used, model=f"{result.provider}:{result.model}")
+                last_tool = used[-1].name if used else None
                 return OrchestratorResponse(
                     session_id=session_id,
                     text=result.text,
-                    action_type="tool" if result.steps else "respond",
+                    action_type="tool" if used else "respond",
                     tool_used=last_tool,
                     debug={
                         "mode": "agent",
                         "provider": result.provider,
                         "model": result.model,
                         "rounds": result.rounds,
-                        "steps": summarize_steps(result.steps),
+                        "steps": summarize_steps(used),
                     },
                 )
             logger.warning("No LLM answer available; answering in basic mode (the legacy pipeline is not used: it writes to old tables)")
@@ -111,7 +112,7 @@ class AgentOrchestrator:
                     "Please try this again in a few minutes.")
         return OrchestratorResponse(session_id=session_id, text=text, action_type="respond", tool_used=None, debug={"mode": "legacy", "basic": True})
 
-    async def _remember_turn(self, session_id: str, user_text: str, assistant_text: str, steps: list) -> None:
+    async def _remember_turn(self, session_id: str, user_text: str, assistant_text: str, steps: list, model: str = "") -> None:
         try:
             await self.episodic_memory.add_turn(
                 ConversationTurn(
@@ -119,7 +120,7 @@ class AgentOrchestrator:
                     user_text=user_text,
                     assistant_text=assistant_text,
                     tool_used=steps[-1].name if steps else None,
-                    metadata={"mode": "agent", "tools": [s.name for s in steps]},
+                    metadata={"mode": "agent", "tools": [s.name for s in steps], "model": model},
                 )
             )
         except Exception:

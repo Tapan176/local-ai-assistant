@@ -68,6 +68,10 @@ class Endpoint:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+def _split_models(value: str) -> list[str]:
+    return [m.strip() for m in str(value or "").split(",") if m.strip()]
+
+
 class ChatClient:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings
@@ -112,7 +116,7 @@ class ChatClient:
                 name="openrouter",
                 url=s.openrouter_url,
                 api_key=s.openrouter_api_key,
-                models=[m for m in dict.fromkeys((s.openrouter_model, s.openrouter_fallback_model, s.openrouter_free_model)) if m],
+                models=[m for m in dict.fromkeys((s.openrouter_model, s.openrouter_fallback_model, *_split_models(s.openrouter_free_model))) if m],
                 timeout=float(s.openrouter_timeout),
                 headers={"HTTP-Referer": "https://tapan-ai.local", "X-Title": "TAPAN_AI"},
             )
@@ -201,7 +205,8 @@ class ChatClient:
         self.stats["calls"] += 1
         for endpoint in self.endpoints():
             if endpoint.name == "openrouter":
-                models = [m for m in dict.fromkeys((s.vision_model, s.openrouter_model)) if m]
+                free_vision = [m for m in _split_models(s.openrouter_free_model) if "gemma" in m or "-vl" in m]     # the free ones that can see
+                models = [m for m in dict.fromkeys((s.vision_model, s.openrouter_model, *free_vision)) if m]
             elif endpoint.name == "omniroute":
                 models = [s.omniroute_model]
             else:

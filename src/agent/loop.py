@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from src.agent import graph
+from src.agent import graph, intent
 from src.agent.skill import SkillContext, SkillRegistry
 from src.config.settings import Settings
 from src.llm.chat_client import ChatClient
@@ -23,6 +23,17 @@ quietly witty, and genuinely useful. You run on {owner_pos} own machine/server a
 
 Current date/time: {now}
 {memory_block}
+WHAT THIS APP HOLDS (the user also sees and edits all of this on their own screens: Today, Money, Work, Growth, Skills, Settings)
+{capabilities}
+
+UNDERSTANDING THE REQUEST
+- Read the whole message and answer what it actually asks. "What do I owe someone" is about money owed (including debts with no due date), \
+"check payments" is about dues and EMIs, "my day" is the briefing. If it could mean two things, take the likelier one and say which you assumed.
+- Facts about the user's own money, dues, debts, tasks, reminders, notes, skills, calendar, email, and the weather come ONLY from a tool \
+result in this turn or from LIVE DATA below. Never answer them from memory, from earlier chat messages, or from a guess, and never say \
+"nothing" or "none" about them without a result that shows it.
+- If no tool can do what is asked, say so plainly and offer the nearest thing you can do.
+
 HOW YOU WORK
 - Act, don't narrate. If a tool can do it (reminders, tasks, notes, web search, weather, math, files, calendar, \
 finances), call the tool — never pretend you did something you did not, and never invent data.
@@ -57,6 +68,31 @@ def _bounded(text: str, limit: int = 1500) -> str:
     return text if len(text) <= limit else text[:limit] + " …[older message shortened; use search_history for the rest]"
 
 
+# (area shown to the model, the skills that serve it). Only skills that are registered are listed, so an unconnected integration is invisible.
+CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Money: payments, EMIs, bills, money owed, banks", ("expense_summary", "add_payment_plan", "add_owed_payment", "mark_emi_paid")),
+    ("Money: day-to-day spending, budget, subscriptions", ("spending_summary", "log_expense", "add_subscription")),
+    ("Reminders and the day: one-off and repeating reminders, briefing, time", ("daily_briefing", "list_reminders", "set_reminder", "set_reminders", "cancel_reminder")),
+    ("Work: tasks, projects, work notes", ("list_tasks", "add_task", "complete_task", "delete_task", "add_work_note")),
+    ("Growth: learnings, lessons, quotes, thoughts, rulebook", ("save_growth_note", "search_notebook", "daily_principle")),
+    ("Skills and learning: skill levels, practice, learning roadmaps", ("list_skills", "save_skill", "log_practice", "learning_overview", "save_learning_plan", "complete_learning_step")),
+    ("Calendar (read only)", ("calendar_events",)),
+    ("Email (read only)", ("check_email",)),
+    ("Memory: facts, past conversations, people and how they connect", ("remember", "recall", "search_history", "forget", "link_entities", "describe_entity", "recall_connections", "forget_entity")),
+    ("The web and weather", ("web_search", "fetch_url", "get_weather", "set_home_location")),
+    ("General", ("calculate", "get_current_time", "add_note", "search_notes")),
+)
+
+
+def capability_map(names: set[str]) -> str:
+    lines = []
+    for area, skills in CAPABILITIES:
+        have = [n for n in skills if n in names]
+        if have:
+            lines.append(f"- {area}: {', '.join(have)}")
+    return "\n".join(lines)
+
+
 @dataclass(slots=True)
 class ToolStep:
     name: str
@@ -73,6 +109,7 @@ class AgentResult:
     provider: str = ""
     model: str = ""
     rounds: int = 0
+    prefetched: list[ToolStep] = field(default_factory=list)     # read-only lookups the app made before the model answered
 
 
 class AgentLoop:
@@ -109,6 +146,7 @@ class AgentLoop:
             owner_pos=f"{s.user_name}'s" if s.user_name else "the user's",
             now=ctx.now().strftime("%A, %d %B %Y, %H:%M %Z (ISO %Y-%m-%dT%H:%M%z)"),
             memory_block=memory_block,
+            capabilities=capability_map(set(self.registry.names())),
             owner_hint=(f" (configured name: {s.user_name} — if memories or the user say to call them something else, use that)" if s.user_name else ""),
         )
 
@@ -130,13 +168,6 @@ class AgentLoop:
     async def run(self, session_id: str, user_text: str, on_event: EventCallback | None = None) -> AgentResult | None:
         """Return the agent's answer, or None if no LLM provider could be reached."""
         ctx = self._ctx_factory(session_id)
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": await self._system_prompt(ctx, user_text)},
-            *await self._history(session_id),
-            {"role": "user", "content": user_text},
-        ]
-        tools = self.registry.tools()
-        result = AgentResult(text="")
 
         async def emit(event: dict[str, Any]) -> None:
             if on_event:
@@ -145,8 +176,21 @@ class AgentLoop:
                 except Exception:  # a dead websocket must not kill the turn
                     logger.debug("event callback failed", exc_info=True)
 
+        prompt, history = await asyncio.gather(self._system_prompt(ctx, user_text), self._history(session_id))
+        # Questions about the user's own data are looked up here, by the app, before the model says anything (see intent.py).
+        planned = intent.plan(user_text, set(self.registry.names()))
+        grounded = await asyncio.gather(*(self._run_tool({"name": n, "arguments": a}, ctx, emit) for n, a in planned))
+        prompt += intent.render([(g.name, g.ok, g.result) for g in grounded])
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": prompt},
+            *history,
+            {"role": "user", "content": user_text},
+        ]
+        tools = self.registry.tools()
+        result = AgentResult(text="", prefetched=list(grounded))
+
         for round_no in range(1, self.settings.agent_max_steps + 1):
-            reply = await self.llm.complete(messages, tools=tools, temperature=0.4)
+            reply = await self.llm.complete(messages, tools=tools, temperature=0.3)
             if reply is None:
                 return result if result.steps else None
             result.provider, result.model, result.rounds = reply.provider, reply.model, round_no
@@ -165,7 +209,7 @@ class AgentLoop:
         messages.append(
             {"role": "user", "content": "Tool budget reached. Answer now using what you have, and say what is still missing."}
         )
-        final = await self.llm.complete(messages, tools=None, temperature=0.4)
+        final = await self.llm.complete(messages, tools=None, temperature=0.3)
         result.text = (final.content if final else "") or "I ran out of steps before finishing — ask me to continue."
         return result
 

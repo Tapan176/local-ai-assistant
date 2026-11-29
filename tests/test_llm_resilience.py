@@ -54,10 +54,16 @@ async def test_a_free_model_is_the_last_resort_when_the_paid_ones_are_refused():
         seen.append(model)
         return ok() if model == "openrouter/free" else httpx.Response(402, json={"error": {"message": "Insufficient credits"}})
 
-    c = make(handler, openrouter_model="paid/a", openrouter_fallback_model="paid/b")
+    c = make(handler, openrouter_model="paid/a", openrouter_fallback_model="paid/b", openrouter_free_model="vendor/named:free, openrouter/free")
     got = await c.complete(MSG)
-    assert got and got.content == "hello" and got.model == "openrouter/free" and seen == ["paid/a", "paid/b", "openrouter/free"]
+    assert got and got.content == "hello" and got.model == "openrouter/free"
+    assert seen == ["paid/a", "paid/b", "vendor/named:free", "openrouter/free"]            # named free models first, the random router last
     assert c.explain_failure() == ""                                      # a success clears the problem
+
+
+def test_the_default_free_models_are_named_tool_capable_ones_with_the_router_last():
+    chain = Settings(llm_provider="mock").openrouter_free_model.split(",")
+    assert chain[-1] == "openrouter/free" and len(chain) >= 3 and all(m.endswith(":free") for m in chain[:-1])
 
 
 async def test_the_free_model_can_be_switched_off():
