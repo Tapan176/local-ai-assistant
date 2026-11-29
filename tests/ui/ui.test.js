@@ -1803,77 +1803,107 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   {
     const wakeRecs = (t) => t.recs.filter((r) => r.continuous);
     const cmdRec = (t) => t.recs.find((r) => !r.continuous);
-    const hear = (rec, text, isFinal) => rec.onresult && rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal })] });
+    const live = (t) => wakeRecs(t)[wakeRecs(t).length - 1];
+    const hear = (rec, text, isFinal) => rec.onresult && rec.onresult({ resultIndex: 0, results: [Object.assign([].concat(text).map((x) => ({ transcript: x })), { isFinal })] });
     const wb = async (opts = {}) => { const t = boot({ routes: navRoutes(), speech: true, ...opts }); authed(t); await wait(40); return t; };
+    const on = async (opts = {}) => { const t = await wb(opts); t.$("wake-btn").click(); await wait(40); return t; };
+    const sent = (t) => t.sockets[t.sockets.length - 1].sent.slice(1);          // without the auth frame
 
     let t0 = boot({ routes: navRoutes() }); authed(t0); await wait(30);
-    check("wake: with no speech support the switches stay hidden", t0.$("wake-btn").classList.contains("hidden") && t0.$("more-wake").classList.contains("hidden"));
+    check("wake: with no speech support the switches and the strip stay hidden", t0.$("wake-btn").classList.contains("hidden") && t0.$("more-wake").classList.contains("hidden") && t0.$("hey-chip").classList.contains("hidden"));
+
+    const m = (await wb()).w.wakeMatch;
+    const yes = ["hey tapan", "Hey, Tapan!", "hi japan", "ok tappan", "hey ta pan", "hey tap on", "heytapan", "hello topon", "okay Tapan.", "so um hey tapan"];
+    const no = ["tapan is here", "a japan trip next week", "hey there", "okay thanks", "hey tom", "hi", "the japan office called", "hey, what is the plan"];
+    check("wake: the phrase is recognised the many ways speech engines write it", yes.every((x) => m(x)), yes.filter((x) => !m(x)).join("|"));
+    check("wake: ordinary talk does not wake it (a greeting is required)", no.every((x) => !m(x)), no.filter((x) => m(x)).join("|"));
+    check("wake: the words after the phrase are the request, punctuation and all", m("Hey Tapan, what's due today?").rest === "what's due today?" && m("hey tap on add milk").rest === "add milk" && m("hey tapan").rest === "");
 
     let w1 = await wb();
-    check("wake: with speech support the switch is offered, named, and OFF by default", !w1.$("wake-btn").classList.contains("hidden") && w1.$("wake-btn").getAttribute("aria-pressed") === "false" && /off/i.test(w1.$("wake-btn").getAttribute("aria-label")));
+    check("wake: offered, named and OFF by default", !w1.$("wake-btn").classList.contains("hidden") && w1.$("wake-btn").getAttribute("aria-pressed") === "false" && /off/i.test(w1.$("wake-btn").getAttribute("aria-label")));
     await wait(1500);
-    check("wake: while it is off the microphone is never opened for listening", wakeRecs(w1).length === 0);
+    check("wake: while off the microphone is never opened for listening", wakeRecs(w1).length === 0 && w1.$("hey-chip").classList.contains("hidden"));
 
-    w1.$("wake-btn").click(); await wait(60);
-    check("wake: turning it on is remembered, shown, and tells the user the truth about audio and the app needing to be open", w1.w.localStorage.getItem("tapan.wake") === "on" && w1.$("wake-btn").getAttribute("aria-pressed") === "true" && /while the app is open/.test(w1.$("toast").textContent) && /audio/.test(w1.$("toast").textContent));
-    check("wake: it starts one continuous listener", wakeRecs(w1).length === 1 && wakeRecs(w1)[0].started === 1 && wakeRecs(w1)[0].interimResults === true);
+    w1.$("wake-btn").click(); await wait(40);
+    check("wake: turning it on is remembered and tells the truth about audio and the app needing to be open", w1.w.localStorage.getItem("tapan.wake") === "on" && /while the app is open/.test(w1.$("toast").textContent) && /audio/.test(w1.$("toast").textContent));
+    check("wake: it starts listening at once, asking for several alternatives", wakeRecs(w1).length === 1 && live(w1).started === 1 && live(w1).interimResults === true && live(w1).maxAlternatives === 5);
+    check("wake: a strip above the message box says it is listening", !w1.$("hey-chip").classList.contains("hidden") && w1.$("hey-chip").dataset.state === "listening" && /Say “Hey Tapan”/.test(w1.$("hey-chip").textContent));
 
-    const wr = wakeRecs(w1)[0];
-    hear(wr, "tapan is a nice name", true);
-    hear(wr, "what a hey day for tapan", true);
-    check("wake: the name in ordinary talk does not trigger it", wr.aborted === 0 && !cmdRec(w1).started);
-    hear(wr, "hey tapan", false); await wait(250);
-    check("wake: 'Hey Tapan' on its own hands over to the normal microphone for the request", wr.aborted === 1 && cmdRec(w1).started === 1);
-    cmdRec(w1).onend && cmdRec(w1).onend(); await wait(900);
-    check("wake: after the request the wake listener comes back", wakeRecs(w1).length === 2 && wakeRecs(w1)[1].started === 1);
-
-    const wr2 = wakeRecs(w1)[1];
-    const socket = w1.sockets[w1.sockets.length - 1];
-    const base = socket.sent.length;
-    hear(wr2, "hey tapan what is the weather", false);
-    check("wake: a sentence still being spoken is not sent half-finished", socket.sent.length === base && wr2.aborted === 0);
-    hear(wr2, "Hey Tapan, what is the weather", true); await wait(30);
-    check("wake: 'Hey Tapan, <request>' sends the request without the wake phrase", socket.sent.pop() === "what is the weather" && wr2.aborted === 1);
-    hear(wr2, "hey tapan again", true);
-    check("wake: one phrase triggers exactly once", socket.sent.length === 0 || socket.sent.length === base);
-
-    // a listening session that the browser ends is restarted; speech from the assistant pauses it
-    let w2 = await wb({ storage: { "tapan.wake": "on" } });
+    let r = live(w1);
+    hear(r, "we should visit japan", true);
+    check("wake: what it heard is shown, so a mis-hearing is visible", /heard: “we should visit japan”/.test(w1.$("hey-chip").textContent) && w1.S().wakeArmed === false && sent(w1).length === 0);
+    hear(r, "hey tapan", false);
+    check("wake: 'Hey Tapan' arms it in the SAME session (no hand-over to a second recogniser)", w1.S().wakeArmed === true && r.aborted === 0 && !cmdRec(w1).started && w1.$("hey-chip").dataset.state === "armed" && /listening/i.test(w1.$("hey-chip").textContent));
+    hear(r, "what is the", false);
+    check("wake: the request appears in the box as it is spoken and nothing is sent half-finished", w1.box().value === "what is the" && sent(w1).length === 0);
+    hear(r, "what is the weather", true); await wait(30);
+    check("wake: the finished sentence is sent as the request", sent(w1).pop() === "what is the weather" && w1.S().wakeArmed === false && r.aborted === 1);
     await wait(1900);
-    check("wake: a saved 'on' resumes after a reload", wakeRecs(w2).length === 1);
-    wakeRecs(w2)[0].onend(); await wait(900);
-    check("wake: when the browser ends a long session it starts a new one", wakeRecs(w2).length === 2);
-    w2.S().isSpeaking = true;
-    wakeRecs(w2)[1].onend(); await wait(900);
-    check("wake: it does not listen while the assistant is speaking (it would hear itself)", wakeRecs(w2).length === 2);
-    w2.S().isSpeaking = false;
-    w2.w.document.dispatchEvent(new w2.w.Event("visibilitychange")); await wait(900);          // speech over: it resumes
-    check("wake: it resumes once the assistant has finished speaking", wakeRecs(w2).length === 3 && wakeRecs(w2)[2].started === 1);
+    check("wake: it listens again afterwards", wakeRecs(w1).length === 2 && live(w1).started === 1);
+
+    let w2 = await on();
+    r = live(w2);
+    hear(r, ["a nap in what's due", "hey japan what's due"], true); await wait(20);
+    check("wake: a lower-ranked alternative that contains the phrase counts, in one breath", sent(w2).pop() === "what's due");
+
+    w2 = await on(); r = live(w2);
+    hear(r, "hey tapan remind me to call", false);
+    check("wake: in one breath, it waits for the end of the sentence", sent(w2).length === 0 && w2.S().wakeArmed === true);
+    hear(r, "hey tapan remind me to call mom at 5", true); await wait(20);
+    check("wake: then sends the whole request once", sent(w2).length === 1 && sent(w2)[0] === "remind me to call mom at 5");
+    hear(r, "again", true);
+    check("wake: a finished session cannot send twice", sent(w2).length === 1);
+
+    // a session that the browser ends is restarted
+    let w3 = await on();
+    live(w3).onend(); await wait(900);
+    check("wake: when the browser ends a session it starts a new one", wakeRecs(w3).length === 2);
+    // speech synthesis that never says it finished must not leave it deaf
+    w3.S().isSpeaking = true; live(w3).onend(); await wait(900);
+    check("wake: it stays quiet while the assistant is speaking", wakeRecs(w3).length === 2);
+    w3.w.speechSynthesis.speaking = false; w3.w.speechSynthesis.pending = false;
+    w3.w.wakeWatchdog(); await wait(20);
+    check("wake: the watchdog notices speech that silently ended and starts listening again", w3.S().isSpeaking === false && wakeRecs(w3).length === 3);
+    // a hung session is rotated
+    w3.S().wakeStartedAt = Date.now() - 60000; w3.w.wakeWatchdog(); await wait(20);
+    check("wake: a session that has hung for a minute is replaced", wakeRecs(w3).length === 4 && wakeRecs(w3)[2].aborted === 1);
+    // network trouble backs off and says so once
+    const before = w3.S().wakeDelay;
+    live(w3).onerror({ error: "network" });
+    check("wake: connection trouble is explained and retries slow down", /connection/i.test(w3.$("toast").textContent) && w3.S().wakeDelay > before);
+    live(w3).onerror({ error: "no-speech" });
+    check("wake: silence is not an error", w3.S().wake === true);
 
     // leaving the screen stops it
-    Object.defineProperty(w2.w.document, "hidden", { value: true, configurable: true });
-    w2.w.document.dispatchEvent(new w2.w.Event("visibilitychange"));
-    const live = wakeRecs(w2)[wakeRecs(w2).length - 1];
-    check("wake: switching away from the app stops listening", live.aborted === 1);
-    Object.defineProperty(w2.w.document, "hidden", { value: false, configurable: true });
-    w2.w.document.dispatchEvent(new w2.w.Event("visibilitychange")); await wait(900);
-    check("wake: coming back resumes it", wakeRecs(w2).length === 4);
+    let w4 = await on();
+    Object.defineProperty(w4.w.document, "hidden", { value: true, configurable: true });
+    w4.w.document.dispatchEvent(new w4.w.Event("visibilitychange"));
+    check("wake: switching away stops listening", live(w4).aborted === 1);
+    w4.w.wakeWatchdog();
+    check("wake: the watchdog never starts it while the app is hidden", wakeRecs(w4).length === 1);
+    Object.defineProperty(w4.w.document, "hidden", { value: false, configurable: true });
+    w4.w.document.dispatchEvent(new w4.w.Event("visibilitychange")); await wait(900);
+    check("wake: coming back resumes it", wakeRecs(w4).length === 2);
 
-    // off means off
-    w2.$("wake-btn").click(); await wait(30);
-    const last = wakeRecs(w2)[wakeRecs(w2).length - 1];
-    check("wake: turning it off stops the microphone and remembers 'off'", last.aborted === 1 && w2.w.localStorage.getItem("tapan.wake") === "off" && w2.$("wake-btn").getAttribute("aria-pressed") === "false");
-    const n = wakeRecs(w2).length;
-    await wait(1000);
-    check("wake: and it stays off", wakeRecs(w2).length === n);
+    // the normal microphone button still works while hands-free is on
+    w4.$("voice-toggle").click(); await wait(300);
+    check("wake: tapping the microphone frees it first, then records", live(w4).aborted === 1 && cmdRec(w4).started === 1);
 
-    // the phone-sized menu has the same switch, and permission problems switch it off honestly
-    let w3 = await wb({ drawer: true });
-    w3.$("more-wake") && [...w3.w.document.querySelectorAll('.bnav-btn[data-dest="more"]')].forEach((b) => b.click()); await wait(20);
-    w3.$("more-wake").click(); await wait(60);
-    check("wake: the More menu has the same switch and shows its state", w3.$("more-wake").getAttribute("aria-pressed") === "true" && /^On/.test(w3.$("more-wake-state").textContent) && wakeRecs(w3).length === 1);
-    wakeRecs(w3)[0].onerror({ error: "not-allowed" }); await wait(20);
-    check("wake: a blocked microphone switches it off and says why", w3.S().wake === false && /blocked/i.test(w3.$("toast").textContent) && w3.w.localStorage.getItem("tapan.wake") === "off");
+    w4 = await on();
+    w4.$("wake-btn").click(); await wait(30);
+    const n = wakeRecs(w4).length;
+    await wait(900); w4.w.wakeWatchdog();
+    check("wake: turning it off stops the microphone, hides the strip, and it stays off", live(w4).aborted === 1 && w4.w.localStorage.getItem("tapan.wake") === "off" && w4.$("hey-chip").classList.contains("hidden") && wakeRecs(w4).length === n);
+
+    const w5 = await wb({ storage: { "tapan.wake": "on" } }); await wait(1900);
+    check("wake: a saved 'on' resumes after a reload", wakeRecs(w5).length === 1);
+
+    const w6 = await wb({ drawer: true });
+    [...w6.w.document.querySelectorAll('.bnav-btn[data-dest="more"]')].forEach((b) => b.click()); await wait(20);
+    w6.$("more-wake").click(); await wait(60);
+    check("wake: the More menu has the same switch and shows its state", w6.$("more-wake").getAttribute("aria-pressed") === "true" && /^On/.test(w6.$("more-wake-state").textContent) && wakeRecs(w6).length === 1);
+    wakeRecs(w6)[0].onerror({ error: "not-allowed" }); await wait(20);
+    check("wake: a blocked microphone switches it off and says why", w6.S().wake === false && /blocked/i.test(w6.$("toast").textContent) && w6.w.localStorage.getItem("tapan.wake") === "off");
   }
 
   // ── Daily briefing (Settings) ─────────────────────────────────────

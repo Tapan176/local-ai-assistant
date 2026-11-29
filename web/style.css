@@ -911,3 +911,12 @@ h1 { font: 650 1.12rem/1 var(--font-ui); letter-spacing: -0.2px; display: flex; 
 .avatar { color: transparent; font-size: 0; }
 .empty-orb { width: 88px; height: 88px; }
 @keyframes orb-pulse { 50% { transform: scale(1.1); } }
+
+.hey-chip { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 4px 12px; width: fit-content; max-width: 100%; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--muted); font-size: 0.8rem; }
+.hey-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.hey-chip[data-state="listening"] .hey-dot { background: var(--good); animation: hey-pulse 2s ease-in-out infinite; }
+.hey-chip[data-state="armed"] { color: var(--text); border-color: var(--accent); }
+.hey-chip[data-state="armed"] .hey-dot { background: var(--accent); animation: hey-pulse 0.7s ease-in-out infinite; }
+.hey-heard { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@keyframes hey-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .hey-chip .hey-dot { animation: none !important; } }

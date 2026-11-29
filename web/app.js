@@ -66,7 +66,7 @@ const state = {
     busy: false, busyTimer: null, workEl: null, activity: [], pendingResync: false,
     lastSent: '', lastInputWasVoice: false, lastDay: null, unread: 0, tab: 'today', baseTitle: document.title,
     isSpeaking: false, isListening: false, recognition: null, voices: [], selectedVoice: null,
-    wake: store('tapan.wake') === 'on', wakeRec: null, heyTimer: null, wakeDelay: 600, wakeHeard: false,
+    wake: store('tapan.wake') === 'on', wakeRec: null, heyTimer: null, wakeDelay: 600, wakeArmed: false, armTimer: null, wakeStartedAt: 0, wakeWarned: false, wakeHeardText: '', heardTimer: null, audio: null,
 };
 
 const dom = {};
@@ -87,7 +87,7 @@ function bindDom() {
         installBtn: $('install-btn'), installBanner: $('install-banner'), installYes: $('install-yes'), installNo: $('install-no'),
         installSheet: $('install-sheet'), installSteps: $('install-steps'), installClose: $('install-close'),
         bnav: $('bottom-nav'), panelTitle: $('panel-title'), themeBtn: $('theme-btn'), moreSheet: $('more-sheet'), moreClose: $('more-close'), moreHistory: $('more-history'),
-        moreSettings: $('more-settings'), moreInstall: $('more-install'), moreLock: $('more-lock'), wakeBtn: $('wake-btn'), moreWake: $('more-wake'), moreWakeState: $('more-wake-state'),
+        moreSettings: $('more-settings'), moreInstall: $('more-install'), moreLock: $('more-lock'), wakeBtn: $('wake-btn'), moreWake: $('more-wake'), moreWakeState: $('more-wake-state'), heyChip: $('hey-chip'), heyLabel: $('hey-label'), heyHeard: $('hey-heard'),
         authOverlay: $('auth-overlay'), authForm: $('auth-form'), authInput: $('auth-input'), authMsg: $('auth-msg'),
     });
 }
@@ -1328,6 +1328,7 @@ function initVoice() {
 
     state.recognition.onstart = () => {
         state.isListening = true;
+        stopWake();
         stopSpeaking();
         dom.voiceBtn.classList.add('active');
         dom.voiceBtn.setAttribute('aria-pressed', 'true');
@@ -1355,18 +1356,55 @@ function initVoice() {
         if (final && transcript.trim()) sendMessage(undefined, { voice: true });
     };
     dom.voiceBtn.addEventListener('click', () => {
-        if (state.isListening) state.recognition.stop();
-        else { try { state.recognition.start(); } catch (e) { /* already started */ } }
+        if (state.isListening) { state.recognition.stop(); return; }
+        const wasListening = Boolean(state.wakeRec);
+        disarm();
+        stopWake();                                            // the two listeners cannot share the microphone
+        const begin = () => { try { state.recognition.start(); } catch (e) { /* already started */ resumeWake(); } };
+        if (wasListening) setTimeout(begin, 200); else begin();
     });
 }
 
 // ── Wake word: say "Hey Tapan", then your request ────────────────
 // Opt-in and off by default. A web page cannot listen in the background: this works only while the app is open and on screen
 // (it stops when you switch away or lock the phone). The browser's own speech service does the listening, which on Chrome and Edge
-// means audio is sent to the browser vendor, so the switch says so. The phrase must start with "hey/hi/ok" so the name said in
-// ordinary conversation does not trigger it.
-const WAKE_RE = /\b(?:hey|hi|hello|ok|okay)[\s,]+(?:tapan|tappan|tapaan|tapon|topan)\b[\s,.!?:-]*/i;
+// means audio is sent to the browser vendor, so the switch says so.
+//
+// Built to survive how browser speech recognition really behaves:
+//  * Speech engines rarely write "Tapan" correctly (japan, tappan, top and...), so several alternatives are checked loosely. A
+//    greeting ("hey", "hi", "ok"...) is still required, so the name in ordinary talk does nothing.
+//  * One listening session does both jobs: after "Hey Tapan" it stays open ("armed") for the request. Handing over to a second
+//    recogniser fails silently on many phones.
+//  * Sessions end on their own (Android after every phrase), errors happen, and speech synthesis sometimes never reports that it
+//    finished: a watchdog notices all of that and starts listening again.
+const WAKE_GREETINGS = new Set(['hey', 'hi', 'hello', 'ok', 'okay', 'hay', 'hei', 'aye', 'yo']);
+const WAKE_NAMES = new Set(['tapan', 'tappan', 'tapaan', 'tapen', 'tappen', 'tapin', 'tapon', 'tappon', 'topan', 'topon', 'topand', 'tupan', 'tuppen', 'tepan', 'taban', 'tipan', 'japan', 'jaapan', 'thapan', 'thepan', 'teapan', 'tapa', 'tappa', 'taapan', 'dapan']);
+const WAKE_ARM_MS = 9000;
 const WAKE_SUPPORTED = () => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+// Finds the wake phrase in a transcript. Returns the words said after it, or null.
+function wakeMatch(transcript) {
+    const words = String(transcript || '').split(/\s+/).filter(Boolean);
+    const plain = words.map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+    for (let i = 0; i < plain.length; i++) {
+        let nameAt = -1;
+        if (WAKE_GREETINGS.has(plain[i])) nameAt = i + 1;
+        else {                                                   // "heytapan" written as one word
+            const glued = plain[i].match(/^(?:hey|hi|ok|okay)(.{4,})$/);
+            if (glued && WAKE_NAMES.has(glued[1])) return { rest: words.slice(i + 1).join(' ').trim() };
+        }
+        if (nameAt < 0 || nameAt >= plain.length) continue;
+        if (WAKE_NAMES.has(plain[nameAt])) return { rest: words.slice(nameAt + 1).join(' ').trim() };
+        const two = plain[nameAt] + (plain[nameAt + 1] || '');   // "ta pan", "tap on", "top and"
+        if (plain[nameAt + 1] && plain[nameAt].length <= 4 && WAKE_NAMES.has(two)) return { rest: words.slice(nameAt + 2).join(' ').trim() };
+    }
+    return null;
+}
+
+function wakeLang() {
+    try { if (Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Kolkata' && /^en/i.test(navigator.language || 'en')) return 'en-IN'; } catch (e) { /* default */ }
+    return navigator.language || 'en-US';
+}
 
 function paintWake() {
     const supported = WAKE_SUPPORTED() && Boolean(state.recognition);
@@ -1383,17 +1421,36 @@ function paintWake() {
         dom.moreWake.setAttribute('aria-pressed', String(on));
         dom.moreWakeState.textContent = on ? 'On: listening while the app is open. Tap to turn off.' : 'Hands-free, only while the app is open. Off.';
     }
+    paintWakeChip();
+}
+
+// The strip above the composer says what the microphone is doing, and what it just heard (so a mis-hearing is visible, not mysterious).
+function paintWakeChip(heard) {
+    if (!dom.heyChip) return;
+    if (heard !== undefined) {
+        state.wakeHeardText = heard;
+        clearTimeout(state.heardTimer);
+        if (heard) state.heardTimer = setTimeout(() => paintWakeChip(''), 5000);
+    }
+    const on = state.wake && Boolean(state.recognition);
+    dom.heyChip.classList.toggle('hidden', !on);
+    dom.heyChip.dataset.state = state.wakeArmed ? 'armed' : state.wakeRec ? 'listening' : 'paused';
+    const label = state.wakeArmed ? 'Yes? I’m listening…' : state.wakeRec ? 'Say “Hey Tapan”' : 'Hands-free paused';
+    if (dom.heyLabel.textContent !== label) dom.heyLabel.textContent = label;
+    dom.heyHeard.textContent = state.wakeHeardText ? `heard: “${state.wakeHeardText}”` : '';
+    if (window.TapanOrb) window.TapanOrb.set(state.wakeArmed ? 'listening' : null);
 }
 
 function wakeShouldListen() {
-    return state.wake && state.recognition && !document.hidden && !state.isListening && !state.isSpeaking && !state.authNeeded;
+    return Boolean(state.wake && state.recognition && !document.hidden && !state.isListening && !state.isSpeaking && !state.authNeeded);
 }
 
 function stopWake() {
     clearTimeout(state.heyTimer);
     const rec = state.wakeRec;
     state.wakeRec = null;
-    if (rec) { rec.onend = null; rec.onresult = null; try { rec.abort(); } catch (e) { /* already stopped */ } }
+    if (rec) { rec.onend = null; rec.onresult = null; rec.onerror = null; try { rec.abort(); } catch (e) { /* already stopped */ } }
+    paintWakeChip();
 }
 
 function resumeWake(delay = state.wakeDelay) {
@@ -1402,52 +1459,107 @@ function resumeWake(delay = state.wakeDelay) {
     state.heyTimer = setTimeout(startWake, delay);
 }
 
+function disarm() {
+    state.wakeArmed = false;
+    clearTimeout(state.armTimer);
+    paintWakeChip();
+}
+
+function arm() {
+    if (!state.wakeArmed) { announce('Yes? I’m listening'); chime(); if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) { /* ignore */ } } }
+    state.wakeArmed = true;
+    clearTimeout(state.armTimer);
+    state.armTimer = setTimeout(() => { if (state.wakeArmed) { disarm(); toast('I did not catch a request. Say “Hey Tapan” again.', 3000); } }, WAKE_ARM_MS);
+    paintWakeChip();
+}
+
+// A short soft tone so you know it heard you (needs the page to have been touched once; silent otherwise).
+function chime() {
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = state.audio || (state.audio = new Ctx());
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.frequency.value = 880; gain.gain.setValueAtTime(0.08, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+        osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.2);
+    } catch (e) { /* sound is optional */ }
+}
+
+function sendSpoken(text) {
+    disarm();
+    stopWake();
+    paintWakeChip('');
+    dom.userInput.value = text; autoGrow(); refreshSend();
+    if (!sendMessage(undefined, { voice: true })) toast('I heard you but could not send yet. It is in the message box.', 3500);
+    resumeWake(1500);
+}
+
+function onWakeResult(event) {
+    state.wakeDelay = 600;
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const options = Array.from({ length: result.length || 1 }, (_, k) => (result[k] && result[k].transcript) || '').filter(Boolean);
+        if (!options.length) continue;
+        let match = null;
+        for (const text of options) { match = wakeMatch(text); if (match) break; }
+        if (match) {
+            if (match.rest.length > 1) {
+                if (result.isFinal) { sendSpoken(match.rest); return; }
+                arm(); dom.userInput.value = match.rest; autoGrow();                // still talking: show it, send when the sentence ends
+            } else arm();
+            continue;
+        }
+        if (state.wakeArmed) {
+            const said = options[0].trim();
+            if (!said) continue;
+            if (result.isFinal) { sendSpoken(said); return; }
+            dom.userInput.value = said; autoGrow(); arm();
+        } else if (result.isFinal) paintWakeChip(options[0].trim().slice(0, 60));
+    }
+}
+
 function startWake() {
     if (!wakeShouldListen() || state.wakeRec) return;
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new Recognition();
     rec.continuous = true;
     rec.interimResults = true;
-    rec.lang = navigator.language || 'en-US';
-    state.wakeHeard = false;
-    rec.onresult = (event) => {
-        if (state.wakeHeard) return;
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-            const text = event.results[i][0].transcript;
-            const m = WAKE_RE.exec(text);
-            if (!m) continue;
-            const rest = text.slice(m.index + m[0].length).trim();
-            if (rest && !event.results[i].isFinal) return;               // wait for the full sentence: "hey tapan what's the weather"
-            state.wakeHeard = true;
-            stopWake();
-            if (rest.length > 1) {
-                dom.userInput.value = rest; autoGrow(); refreshSend();
-                sendMessage(undefined, { voice: true });
-                setTimeout(resumeWake, 1500);
-            } else {
-                announce('Listening');
-                setTimeout(() => { try { state.recognition.start(); } catch (e) { resumeWake(); } }, 150);       // the normal microphone takes the request
-            }
-            return;
+    rec.maxAlternatives = 5;
+    rec.lang = wakeLang();
+    rec.onresult = onWakeResult;
+    rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { setWake(false); toast('Microphone access is blocked, so Hey Tapan is off.', 4500); return; }
+        if (e.error === 'network' || e.error === 'audio-capture') {
+            state.wakeDelay = Math.min(15000, state.wakeDelay * 2);       // back off instead of hammering a broken microphone or connection
+            if (!state.wakeWarned) { state.wakeWarned = true; toast(e.error === 'network' ? 'Hey Tapan needs a connection to hear you. Trying again.' : 'No microphone is available right now. Trying again.', 3500); }
         }
     };
-    rec.onerror = (e) => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { setWake(false); toast('Microphone access is blocked, so Hey Tapan is off.', 4500); }
-    };
-    rec.onend = () => { state.wakeRec = null; resumeWake(); };            // browsers end long listening sessions on their own: start again
-    try { rec.start(); state.wakeRec = rec; } catch (e) { state.wakeRec = null; }
+    rec.onend = () => { state.wakeRec = null; paintWakeChip(); resumeWake(); };      // browsers end sessions on their own: start again
+    try { rec.start(); state.wakeRec = rec; state.wakeStartedAt = Date.now(); } catch (e) { state.wakeRec = null; resumeWake(1500); }
+    paintWakeChip();
+}
+
+// Every few seconds: repair whatever silently stopped. (Speech synthesis sometimes never fires "end"; sessions sometimes hang.)
+function wakeWatchdog() {
+    if (!state.wake) return;
+    const synth = window.speechSynthesis;
+    if (state.isSpeaking && synth && synth.speaking === false && synth.pending === false) { state.isSpeaking = false; dom.stopBtn.classList.add('hidden'); }
+    if (state.wakeRec && Date.now() - state.wakeStartedAt > 55000 && !state.wakeArmed) stopWake();     // rotate a long-lived session
+    if (wakeShouldListen() && !state.wakeRec) startWake();
 }
 
 function setWake(on, opts = {}) {
     state.wake = Boolean(on) && WAKE_SUPPORTED();
     store('tapan.wake', state.wake ? 'on' : 'off');
+    state.wakeDelay = 600;
+    state.wakeWarned = false;
+    if (!state.wake) { disarm(); stopWake(); paintWake(); if (!opts.quiet) announce('Hey Tapan is off'); return; }
     paintWake();
-    if (!state.wake) { stopWake(); if (!opts.quiet) announce('Hey Tapan is off'); return; }
     if (!opts.quiet) {
         toast('Hey Tapan is on while the app is open. Your browser\'s speech service listens, and it may send audio to the browser maker.', 6000);
         announce('Hey Tapan is on');
     }
-    resumeWake(0);
+    startWake();                                              // inside the tap that turned it on, which some browsers require
 }
 
 // ── Status orb (small three.js scene; pauses when hidden or if reduced motion) ──
@@ -1851,6 +1963,7 @@ function init() {
     initVoice();
     paintWake();
     if (state.wake) resumeWake(1200);
+    setInterval(wakeWatchdog, 3000);
     syncDrawerA11y();
     updateInstallUI();
     registerServiceWorker();
