@@ -28,6 +28,7 @@
     <script defer src="panel-kit.js"></script>
     <script defer src="work.js"></script>
     <script defer src="growth.js"></script>
+    <script defer src="learn.js"></script>
 </head>
 
 <body>
@@ -159,7 +160,7 @@
             </main>
 
             <!-- ── Side panel: Today + History ─────────────────── -->
-            <section id="side-panel" class="side" aria-label="Today, history, money, work, growth and settings" role="complementary">
+            <section id="side-panel" class="side" aria-label="Today, history, money, work, growth, skills and settings" role="complementary">
                 <div class="side-head">
                     <h2 id="panel-title" class="side-title" tabindex="-1">Today</h2>
                     <div class="tabs" role="tablist">
@@ -168,6 +169,7 @@
                         <button type="button" role="tab" id="tab-money" data-tab="money" aria-selected="false">Money</button>
                         <button type="button" role="tab" id="tab-work" data-tab="work" aria-selected="false">Work</button>
                         <button type="button" role="tab" id="tab-growth" data-tab="growth" aria-selected="false">Growth</button>
+                        <button type="button" role="tab" id="tab-skills" data-tab="skills" aria-selected="false">Skills</button>
                         <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="false">Settings</button>
                     </div>
                     <div class="side-actions">
@@ -182,6 +184,7 @@
                 <div id="panel-money" class="panel hidden" role="tabpanel" aria-labelledby="tab-money"></div>
                 <div id="panel-work" class="panel hidden" role="tabpanel" aria-labelledby="tab-work"></div>
                 <div id="panel-growth" class="panel hidden" role="tabpanel" aria-labelledby="tab-growth"></div>
+                <div id="panel-skills" class="panel hidden" role="tabpanel" aria-labelledby="tab-skills"></div>
                 <div id="panel-settings" class="panel hidden" role="tabpanel" aria-labelledby="tab-settings"></div>
             </section>
         </div>
@@ -192,6 +195,7 @@
             <button type="button" class="bnav-btn" data-dest="money"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12V8a2 2 0 0 0-2-2H5a2 2 0 0 1 0-4h13" /><path d="M3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4" /><path d="M18 12a2 2 0 0 0 0 4h4v-4z" /></svg><span class="l">Money</span></button>
             <button type="button" class="bnav-btn" data-dest="work"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /></svg><span class="l">Work</span></button>
             <button type="button" class="bnav-btn" data-dest="growth"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20h10" /><path d="M10 20c5.5-2.5.8-6.4 3-10" /><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z" /><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z" /></svg><span class="l">Growth</span></button>
+            <button type="button" class="bnav-btn only-wide" data-dest="skills"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5z" /><path d="M7 10v5c0 1.5 2.2 3 5 3s5-1.5 5-3v-5" /><path d="M21 8v6" /></svg><span class="l">Skills</span></button>
             <button type="button" class="bnav-btn only-wide" data-dest="history"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><span class="l">History</span></button>
             <button type="button" class="bnav-btn only-wide" data-dest="settings"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg><span class="l">Settings</span></button>
             <button type="button" class="bnav-btn" data-dest="more" aria-haspopup="dialog"><span class="pillbg" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="dot" cx="5" cy="12" r="1.6" /><circle class="dot" cx="12" cy="12" r="1.6" /><circle class="dot" cx="19" cy="12" r="1.6" /></svg><span class="l">More</span></button>
@@ -205,6 +209,7 @@
         <div class="sheet-card">
             <h2 id="more-title">More</h2>
             <div class="more-list">
+                <button id="more-skills" class="more-item" type="button"><span>Skills and learning<small>Levels, plans, practice and coaching</small></span></button>
                 <button id="more-history" class="more-item" type="button"><span>History<small>Past conversations</small></span></button>
                 <button id="more-settings" class="more-item" type="button"><span>Settings<small>Notifications, Telegram, status</small></span></button>
                 <div class="more-item static"><span id="more-theme-label">Appearance</span>

@@ -725,3 +725,15 @@ async def test_export_runs_on_postgres_and_leaves_secrets_out(pg, settings):
     text = json.dumps(out)
     assert out["counts"]["memories"] >= 1 and "SECRET-TOKEN-VALUE" not in text
     assert set(out["tables"]) == set(data_export.TABLES) | {"settings"}
+
+
+async def test_skills_and_learning_work_on_postgres(pg, settings):
+    from src.agent import learning
+
+    s = await learning.save_skill(pg, settings, "Docker", 1)
+    s = await learning.save_plan(pg, settings, s["id"], ["Run a container", "Write a Dockerfile"])
+    s = await learning.set_step_done(pg, settings, s["steps"][0]["id"])
+    s = await learning.log_practice(pg, settings, s["id"], 25)
+    assert s["steps_done"] == 1 and s["minutes_week"] == 25 and (await learning.overview(pg, settings))["streak_days"] == 1
+    assert await learning.delete_skill(pg, s["id"]) == "Docker"
+    assert (await pg.fetchone("SELECT COUNT(*) AS n FROM lr_steps"))["n"] == 0

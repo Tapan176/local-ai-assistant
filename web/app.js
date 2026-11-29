@@ -78,7 +78,7 @@ function bindDom() {
         pill: $('conn-pill'), statusText: document.querySelector('.status-text'),
         jump: $('jump-btn'), jumpLabel: $('jump-label'), toast: $('toast'), scrim: $('scrim'),
         side: $('side-panel'), sideClose: $('side-close'), panelToday: $('panel-today'), panelHistory: $('panel-history'),
-        panelSettings: $('panel-settings'), panelMoney: $('panel-money'), panelWork: $('panel-work'), panelGrowth: $('panel-growth'), tabToday: $('tab-today'), tabHistory: $('tab-history'), tabMoney: $('tab-money'), tabWork: $('tab-work'), tabGrowth: $('tab-growth'), tabSettings: $('tab-settings'),
+        panelSettings: $('panel-settings'), panelMoney: $('panel-money'), panelWork: $('panel-work'), panelGrowth: $('panel-growth'), panelSkills: $('panel-skills'), tabToday: $('tab-today'), tabHistory: $('tab-history'), tabMoney: $('tab-money'), tabWork: $('tab-work'), tabGrowth: $('tab-growth'), tabSkills: $('tab-skills'), tabSettings: $('tab-settings'),
         updateBanner: $('update-banner'), updateReload: $('update-reload'),
         todayBtn: $('today-btn'), historyBtn: $('history-btn'), newBtn: $('new-chat-btn'), lockBtn: $('lock-btn'),
         voiceModeBtn: $('voice-mode-btn'), voiceModeLabel: $('voice-mode-label'), stopBtn: $('stop-speech-btn'),
@@ -87,7 +87,7 @@ function bindDom() {
         installBtn: $('install-btn'), installBanner: $('install-banner'), installYes: $('install-yes'), installNo: $('install-no'),
         installSheet: $('install-sheet'), installSteps: $('install-steps'), installClose: $('install-close'),
         bnav: $('bottom-nav'), panelTitle: $('panel-title'), themeBtn: $('theme-btn'), moreSheet: $('more-sheet'), moreClose: $('more-close'), moreHistory: $('more-history'),
-        moreSettings: $('more-settings'), moreInstall: $('more-install'), moreLock: $('more-lock'), wakeBtn: $('wake-btn'), moreWake: $('more-wake'), moreWakeState: $('more-wake-state'), heyChip: $('hey-chip'), heyLabel: $('hey-label'), heyHeard: $('hey-heard'),
+        moreSettings: $('more-settings'), moreSkills: $('more-skills'), moreInstall: $('more-install'), moreLock: $('more-lock'), wakeBtn: $('wake-btn'), moreWake: $('more-wake'), moreWakeState: $('more-wake-state'), heyChip: $('hey-chip'), heyLabel: $('hey-label'), heyHeard: $('hey-heard'),
         authOverlay: $('auth-overlay'), authForm: $('auth-form'), authInput: $('auth-input'), authMsg: $('auth-msg'),
     });
 }
@@ -877,17 +877,17 @@ async function refreshToday(silent) {
 }
 
 // ── Side panel / drawer ───────────────────────────────────────────
-const TAB_TITLES = { today: 'Today', history: 'History', money: 'Money', work: 'Work', growth: 'Growth', settings: 'Settings' };
+const TAB_TITLES = { today: 'Today', history: 'History', money: 'Money', work: 'Work', growth: 'Growth', skills: 'Skills', settings: 'Settings' };
 function setTab(tab) {
     state.tab = tab;
     [['today', dom.tabToday, dom.panelToday], ['history', dom.tabHistory, dom.panelHistory], ['money', dom.tabMoney, dom.panelMoney], ['work', dom.tabWork, dom.panelWork],
-        ['growth', dom.tabGrowth, dom.panelGrowth], ['settings', dom.tabSettings, dom.panelSettings]].forEach(([name, tabEl, panelEl]) => {
+        ['growth', dom.tabGrowth, dom.panelGrowth], ['skills', dom.tabSkills, dom.panelSkills], ['settings', dom.tabSettings, dom.panelSettings]].forEach(([name, tabEl, panelEl]) => {
         tabEl.setAttribute('aria-selected', String(tab === name));
         tabEl.tabIndex = tab === name ? 0 : -1;
         panelEl.classList.toggle('hidden', tab !== name);
         if (tab === name && tabEl.scrollIntoView) tabEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });     // six tabs scroll sideways on a narrow phone: keep this one in view
     });
-    const screens = { money: ['TapanMoney', dom.panelMoney, 'Money'], work: ['TapanWork', dom.panelWork, 'Work'], growth: ['TapanGrowth', dom.panelGrowth, 'Growth'] };
+    const screens = { money: ['TapanMoney', dom.panelMoney, 'Money'], work: ['TapanWork', dom.panelWork, 'Work'], growth: ['TapanGrowth', dom.panelGrowth, 'Growth'], skills: ['TapanLearn', dom.panelSkills, 'Skills'] };
     if (tab === 'today') refreshToday(true);
     else if (tab === 'history') loadConversations();
     else if (screens[tab]) { const [mod, panel, label] = screens[tab]; if (window[mod]) window[mod].render(panel); else panel.textContent = `The ${label} tab could not load. Reload the page.`; }
@@ -1858,6 +1858,7 @@ function bindEvents() {
     dom.moreSheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMoreSheet(); else trapTab(dom.moreSheet, e); });
     dom.moreHistory.addEventListener('click', () => { closeMoreSheet(false); openPanel('history'); });
     dom.moreSettings.addEventListener('click', () => { closeMoreSheet(false); openPanel('settings'); });
+    dom.moreSkills.addEventListener('click', () => { closeMoreSheet(false); openPanel('skills'); });
     dom.moreInstall.addEventListener('click', () => { closeMoreSheet(false); startInstall(); });
     dom.moreLock.addEventListener('click', () => { closeMoreSheet(false); dom.lockBtn.click(); });
     dom.moreSheet.querySelectorAll('.seg3 button').forEach((b) => b.addEventListener('click', () => { if (window.TapanTheme) window.TapanTheme.set(b.dataset.pref); updateMoreSheet(); }));
@@ -1871,7 +1872,7 @@ function bindEvents() {
     if (drawerQuery.addEventListener) drawerQuery.addEventListener('change', syncDrawerA11y);
 
     // tab list: arrow keys move between tabs (WAI-ARIA tabs pattern)
-    const tabs = [dom.tabToday, dom.tabHistory, dom.tabMoney, dom.tabWork, dom.tabGrowth, dom.tabSettings];
+    const tabs = [dom.tabToday, dom.tabHistory, dom.tabMoney, dom.tabWork, dom.tabGrowth, dom.tabSkills, dom.tabSettings];
     tabs.forEach((tab) => tab.addEventListener('keydown', (e) => {
         const i = tabs.indexOf(tab);
         let next = null;
@@ -1891,6 +1892,7 @@ function bindEvents() {
     dom.tabMoney.addEventListener('click', () => setTab('money'));
     dom.tabWork.addEventListener('click', () => setTab('work'));
     dom.tabGrowth.addEventListener('click', () => setTab('growth'));
+    dom.tabSkills.addEventListener('click', () => setTab('skills'));
     dom.tabSettings.addEventListener('click', () => setTab('settings'));
     dom.sideClose.addEventListener('click', () => closePanel());
     dom.updateReload.addEventListener('click', reloadForUpdate);
@@ -1976,7 +1978,13 @@ function init() {
 }
 
 window.TapanApp = { state, dom, push, sendMessage };
-window.TapanHost = { reload: () => window.location.reload(), api, netTiming: NET, imageTools, addPictures, busyStart: (label) => { const op = { label, delay: NET.showWrite }; netStart(op); return op; }, busyEnd: (op) => netStop(op), toast, announce, h, store, state, push, deviceId, webVersion: WEB_VERSION, isStandalone, copyText, checkForUpdate, sendClientReport, closePanel: () => closePanel() };   // read-only handle for tests and debugging in the console
+function askChat(text) {
+    if (drawerMode()) closePanel();
+    if (!sendMessage(text)) { dom.userInput.value = text; autoGrow(); refreshSend(); toast('I will answer once connected. Your question is in the message box.', 3500); }
+    else if (!drawerMode()) announce('Sent to the chat');
+}
+
+window.TapanHost = { reload: () => window.location.reload(), askChat, api, netTiming: NET, imageTools, addPictures, busyStart: (label) => { const op = { label, delay: NET.showWrite }; netStart(op); return op; }, busyEnd: (op) => netStop(op), toast, announce, h, store, state, push, deviceId, webVersion: WEB_VERSION, isStandalone, copyText, checkForUpdate, sendClientReport, closePanel: () => closePanel() };   // read-only handle for tests and debugging in the console
 
 if (!window.__TAPAN_NO_AUTOINIT) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

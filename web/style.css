@@ -920,3 +920,25 @@ h1 { font: 650 1.12rem/1 var(--font-ui); letter-spacing: -0.2px; display: flex; 
 .hey-heard { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @keyframes hey-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .hey-chip .hey-dot { animation: none !important; } }
+
+/* ── Skills and learning ──────────────────────────────────── */
+.sk-card { display: grid; gap: 8px; }
+.sk-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sk-name { margin: 0; font-size: 1rem; overflow-wrap: anywhere; min-width: 0; }
+.sk-group { margin: 6px 0 0; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.sk-meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.sk-seg { height: 8px; border-radius: 99px; background: var(--surface-3); border: 1px solid var(--line); }
+.sk-seg.goal { border: 1px dashed var(--accent); background: transparent; }
+.sk-seg.on { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-color: transparent; }
+.sk-progress { display: flex; align-items: center; gap: 10px; }
+.sk-progress progress { flex: 1; height: 8px; accent-color: var(--accent); }
+.sk-toggle { background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; text-align: left; min-height: 32px; }
+.sk-toggle::before { content: "\25B8  "; color: var(--accent); }
+.sk-toggle[aria-expanded="true"]::before { content: "\25BE  "; }
+.sk-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sk-step { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--surface-2); }
+.sk-step-main { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.sk-step-main input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.sk-step-text { display: grid; gap: 2px; overflow-wrap: anywhere; min-width: 0; }
+.sk-step.done strong { text-decoration: line-through; color: var(--muted); }
+.sk-suggest { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }

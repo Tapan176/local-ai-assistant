@@ -15,6 +15,7 @@ const kitJs = fs.readFileSync(ROOT + "panel-kit.js", "utf8");
 const themeJs = fs.readFileSync(ROOT + "theme.js", "utf8");
 const workJs = fs.readFileSync(ROOT + "work.js", "utf8");
 const growthJs = fs.readFileSync(ROOT + "growth.js", "utf8");
+const learnJs = fs.readFileSync(ROOT + "learn.js", "utf8");
 const memoryJs = fs.readFileSync(ROOT + "settings-memory.js", "utf8");
 
 let failures = 0;
@@ -94,6 +95,7 @@ function boot({ storage = {}, coarse = false, routes: extra = {}, url, ua, stand
   w.eval(kitJs);
   w.eval(workJs);
   w.eval(growthJs);
+  w.eval(learnJs);
   w.init();
   const $ = (id) => w.document.getElementById(id);
   return {
@@ -674,13 +676,15 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   check("settings: every button in the tab is a real, named button", [...u.$("panel-settings").querySelectorAll("button")].every((b) => b.textContent.trim().length > 0));
   u.key(u.$("tab-history"), { key: "ArrowRight" });
   check("settings: arrow keys step to Money, then Settings", u.$("tab-money").getAttribute("aria-selected") === "true" && u.$("tab-money").tabIndex === 0 && u.$("tab-today").tabIndex === -1);
-  check("settings: ...then Work and Growth, and Settings is the last of the six tabs", (() => {
+  check("settings: ...then Work and Growth, and Settings is the last of the seven tabs", (() => {
     u.key(u.$("tab-money"), { key: "ArrowRight" });
     const work = u.$("tab-work").getAttribute("aria-selected") === "true" && !u.$("panel-work").classList.contains("hidden");
     u.key(u.$("tab-work"), { key: "ArrowRight" });
     const growth = u.$("tab-growth").getAttribute("aria-selected") === "true" && !u.$("panel-growth").classList.contains("hidden");
     u.key(u.$("tab-growth"), { key: "ArrowRight" });
-    return work && growth && u.$("tab-settings").getAttribute("aria-selected") === "true" && u.$("tab-settings").tabIndex === 0;
+    const skills = u.$("tab-skills").getAttribute("aria-selected") === "true" && !u.$("panel-skills").classList.contains("hidden");
+    u.key(u.$("tab-skills"), { key: "ArrowRight" });
+    return work && growth && skills && u.$("tab-settings").getAttribute("aria-selected") === "true" && u.$("tab-settings").tabIndex === 0;
   })());
   u.key(u.$("tab-settings"), { key: "ArrowRight" });
   check("settings: ...and wrap around to the first", u.$("tab-today").getAttribute("aria-selected") === "true");
@@ -801,7 +805,7 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   const mbtn = (m, label, root) => [...(root || m.t.$("panel-money")).querySelectorAll("button")].find((b) => b.textContent.trim() === label);
 
   let m = moneyBoot(); await wait(60);
-  check("money: there are six tabs and Money sits between History and Work", [...m.t.w.document.querySelectorAll('[role="tab"]')].map((b) => b.textContent).join(",") === "Today,History,Money,Work,Growth,Settings");
+  check("money: there are seven tabs and Money sits between History and Work", [...m.t.w.document.querySelectorAll('[role="tab"]')].map((b) => b.textContent).join(",") === "Today,History,Money,Work,Growth,Skills,Settings");
   await openMoney(m);
   check("money: the tab opens its panel and hides the others", m.t.$("tab-money").getAttribute("aria-selected") === "true" && !m.t.$("panel-money").classList.contains("hidden") && m.t.$("panel-settings").classList.contains("hidden"));
   check("money: overview asks the server once for everything", m.calls("GET", "/api/expenses").length === 1);
@@ -1540,8 +1544,8 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   const dest = (t, d) => [...t.$("bottom-nav").querySelectorAll(".bnav-btn")].find((b) => b.dataset.dest === d);
   const currentDest = (t) => [...t.$("bottom-nav").querySelectorAll(".bnav-btn")].filter((b) => b.getAttribute("aria-current") === "page").map((b) => b.dataset.dest).join(",");
   let nv = boot({ routes: navRoutes(), drawer: true }); authed(nv); await wait(40);
-  check("nav: a 'Main' navigation landmark holds named destinations in a sensible order", nv.$("bottom-nav").tagName === "NAV" && nv.$("bottom-nav").getAttribute("aria-label") === "Main" && [...nv.$("bottom-nav").querySelectorAll(".bnav-btn")].map((b) => b.textContent.trim()).join(",") === "Chat,Today,Money,Work,Growth,History,Settings,More");
-  check("nav: on a phone the bar shows six (History and Settings sit in More); on a wide screen the rail shows them directly", [...nv.$("bottom-nav").querySelectorAll(".bnav-btn.only-wide")].map((b) => b.dataset.dest).join(",") === "history,settings");
+  check("nav: a 'Main' navigation landmark holds named destinations in a sensible order", nv.$("bottom-nav").tagName === "NAV" && nv.$("bottom-nav").getAttribute("aria-label") === "Main" && [...nv.$("bottom-nav").querySelectorAll(".bnav-btn")].map((b) => b.textContent.trim()).join(",") === "Chat,Today,Money,Work,Growth,Skills,History,Settings,More");
+  check("nav: on a phone the bar shows six (Skills, History and Settings sit in More); on a wide screen the rail shows them directly", [...nv.$("bottom-nav").querySelectorAll(".bnav-btn.only-wide")].map((b) => b.dataset.dest).join(",") === "skills,history,settings");
   check("nav: it starts on Chat, and says so for assistive tech (aria-current)", currentDest(nv) === "chat");
   check("nav: the icons are decoration (hidden from screen readers); the visible word is the name", [...nv.$("bottom-nav").querySelectorAll("svg")].every((s) => s.getAttribute("aria-hidden") === "true"));
   dest(nv, "money").click(); await wait(60);
@@ -1940,6 +1944,82 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     authed(nb); await wait(80);
     const shown = nb.chat().textContent;
     check("digest: a briefing notification appears in the chat as itself, not as a 'Reminder'", /Good morning · Wed 25 Nov/.test(shown) && /Card bill/.test(shown) && !/Reminder:/.test(shown) && nb.spoken.length === 0);
+  }
+
+  // ── Skills and learning ───────────────────────────────────────────
+  {
+    const mk = (over = {}) => ({ id: 1, name: "Python", category: "Work", notes: "scripts", level: 3, level_name: "Intermediate", target: 4, target_name: "Advanced", last_practiced: null, days_since: null, minutes_total: 0, minutes_week: 0,
+      steps: [{ id: 11, seq: 1, title: "Decorators", detail: "write two", done: false }, { id: 12, seq: 2, title: "Testing", detail: "", done: true }], steps_done: 1, steps_total: 2, next_step: { id: 11, seq: 1, title: "Decorators", detail: "write two" }, ...over });
+    let data;
+    const reset = () => { data = { skills: [mk(), mk({ id: 2, name: "Chess", category: "", level: 2, level_name: "Basic", target: 2, target_name: "Basic", steps: [], steps_done: 0, steps_total: 0, next_step: null, notes: "" })],
+      overview: { skills: 2, growing: 1, streak_days: 2, minutes_week: 45, minutes_total: 120, steps_done: 1, steps_total: 2, suggestions: [{ skill_id: 1, skill: "Python", why: "not practised yet", next_step: "Decorators" }] },
+      levels: [1, 2, 3, 4, 5].map((n) => ({ level: n, name: ["Beginner", "Basic", "Intermediate", "Advanced", "Expert"][n - 1], meaning: "m" + n })), today: "2026-11-29" }; };
+    const writes = [];
+    const openLearn = async (opts = {}) => {
+      reset();
+      const t = boot({ drawer: true, ...opts, routes: m0Routes({ "GET /api/learning": () => data }) });
+      const real = t.w.fetch;
+      t.w.fetch = async (url, o = {}) => {
+        const method = (o.method || "GET").toUpperCase();
+        if (method !== "GET" && /\/api\/learning/.test(url)) {
+          writes.push({ method, url, body: o.body ? JSON.parse(o.body) : undefined });
+          if (/\/plan$/.test(url)) return { ok: true, status: 200, json: async () => ({ skill: data.skills[0], source: "template", why: "The AI provider says the account is out of credit." }) };
+          return { ok: true, status: 200, json: async () => data.skills[0] };
+        }
+        return real(url, o);
+      };
+      authed(t); await wait(40);
+      t.$("today-btn").click(); t.$("tab-skills").click(); await wait(150);
+      t.panel = t.$("panel-skills");
+      t.press = async (re, scope) => { const b = [...(scope || t.panel).querySelectorAll("button")].find((x) => re.test(x.getAttribute("aria-label") || x.textContent)); if (!b) throw new Error("no button " + re); b.click(); await wait(80); return b; };
+      return t;
+    };
+    let s = await openLearn();
+    check("skills: the tab shows totals, streak and minutes", /Skills/.test(s.panel.textContent) && /2 days/.test(s.panel.textContent) && /45 min/.test(s.panel.textContent) && /1\/2/.test(s.panel.textContent));
+    check("skills: each skill is grouped by category with a level meter read out in words", /Work/.test(s.panel.textContent) && /Other/.test(s.panel.textContent) && s.panel.querySelector('.sk-meter[role="img"]').getAttribute("aria-label") === "Level 3 of 5, Intermediate. Target 4, Advanced." && s.panel.querySelector(".sk-meter").querySelectorAll(".sk-seg.on").length === 3 && s.panel.querySelector(".sk-meter").querySelectorAll(".sk-seg.goal").length === 1);
+    check("skills: today's practice suggestion is offered with its reason", /Practise today/.test(s.panel.textContent) && /not practised yet · Decorators/.test(s.panel.textContent));
+    await s.press(/\+ Add a skill/);
+    const form = s.panel.querySelector('form[aria-label="Add a skill"]');
+    check("skills: the add form explains each level in plain words", form && [...form.querySelectorAll("select")][0].options.length === 5 && /3 · Intermediate: m3/.test(form.textContent));
+    const nameBox = form.querySelector('input[name="name"]'); nameBox.value = "Public speaking"; nameBox.dispatchEvent(new s.w.Event("input", { bubbles: true }));
+    const sels = form.querySelectorAll("select"); sels[0].value = "4"; sels[0].dispatchEvent(new s.w.Event("input", { bubbles: true })); sels[1].value = "2"; sels[1].dispatchEvent(new s.w.Event("input", { bubbles: true }));
+    form.dispatchEvent(new s.w.Event("submit", { bubbles: true, cancelable: true })); await wait(120);
+    const add = writes.pop();
+    check("skills: adding sends the skill, and the target never drops below the level", add && add.method === "POST" && add.url.endsWith("/api/learning/skills") && add.body.name === "Public speaking" && add.body.level === 4 && add.body.target === 4);
+    await s.press(/^Log practice for Python$/);
+    const pf = s.panel.querySelector('form[aria-label="Log practice for Python"]');
+    check("skills: practice has a minutes box, defaulting to 25", pf && pf.querySelector('input[name="minutes"]').value === "25");
+    pf.dispatchEvent(new s.w.Event("submit", { bubbles: true, cancelable: true })); await wait(120);
+    check("skills: logging practice posts the minutes", writes.pop().url.endsWith("/skills/1/practice"));
+    await s.press(/^Removes Python/); check("skills: deleting needs a second tap", writes.length === 0);
+    await s.press(/Tap again to delete/); check("skills: ...then deletes", writes.pop().method === "DELETE");
+
+    s = await openLearn();
+    await s.press(/^Open the learning plan for Python$/);
+    check("learning: the plan opens with progress, steps and the finished one ticked", s.panel.querySelector("progress").value === 1 && s.panel.querySelectorAll(".sk-step").length === 2 && s.panel.querySelectorAll(".sk-step input:checked").length === 1);
+    check("learning: the skill title is a toggle that says it is open", s.panel.querySelector('.sk-toggle[aria-expanded="true"]').textContent === "Python");
+    const box = s.panel.querySelector(".sk-step input"); box.checked = true; box.dispatchEvent(new s.w.Event("change", { bubbles: true })); await wait(150);
+    const tick = writes.pop();
+    check("learning: ticking a step saves it", tick.method === "PATCH" && tick.url.endsWith("/steps/11") && tick.body.done === true);
+    data.skills[0].steps[0].done = false;                                   // (the mock shares objects with the page)
+    await s.press(/Rewrite the unfinished steps for Python|Make a learning plan for Python/); await wait(150);
+    check("learning: when the AI is unavailable the user is told a template was used and why", writes.pop().url.endsWith("/skills/1/plan") && /starter template/.test(s.$("toast").textContent) && /out of credit/.test(s.$("toast").textContent));
+    const socket = s.sockets[s.sockets.length - 1], before = socket.sent.length;
+    await s.press(/^Teach me: Decorators$/);
+    check("learning: 'Teach me' asks the assistant in chat with the skill, step and levels, and shows the chat", socket.sent.length === before + 1 && /Teach me this step of my "Python" learning plan: "Decorators"/.test(socket.sent[before]) && /Intermediate/.test(socket.sent[before]) && s.$("app").dataset.panel === "closed");
+    s = await openLearn(); await s.press(/^Open the learning plan for Python$/);
+    s.say(s.sockets[s.sockets.length - 1], { type: "final", text: "ok" });
+    await s.press(/^Quiz me on Python$/);
+    check("learning: 'Quiz me' asks one question at a time", /one question at a time/.test(s.sockets[s.sockets.length - 1].sent.pop()));
+    s = await openLearn(); await s.press(/Learning/, s.panel.querySelector(".pk-seg"));
+    check("learning: the Learning view lists skills that are still growing first", s.panel.querySelector(".sk-toggle").textContent === "Python");
+    check("skills: the screen script does not inject HTML", !/innerHTML|insertAdjacentHTML|outerHTML|onclick=/.test(learnJs));
+    s = await openLearn(); data.skills = []; data.overview = { ...data.overview, skills: 0, suggestions: [] }; s.$("tab-today").click(); s.$("tab-skills").click(); await wait(150);
+    check("skills: an empty list explains how to start", /No skills yet/.test(s.panel.textContent));
+    const more = boot({ drawer: true, routes: m0Routes({ "GET /api/learning": () => data }) }); authed(more); await wait(40);
+    [...more.w.document.querySelectorAll('.bnav-btn[data-dest="more"]')].forEach((b) => b.click()); await wait(20);
+    more.$("more-skills").click(); await wait(80);
+    check("skills: on a phone it opens from the More menu", more.$("tab-skills").getAttribute("aria-selected") === "true" && !more.$("panel-skills").classList.contains("hidden"));
   }
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL UI TESTS PASSED");

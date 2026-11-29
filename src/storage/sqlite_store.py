@@ -187,6 +187,41 @@ CREATE TABLE IF NOT EXISTS tasks (
     completed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS lr_skills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT '',
+    level INTEGER NOT NULL DEFAULT 1,
+    target INTEGER NOT NULL DEFAULT 2,
+    notes TEXT NOT NULL DEFAULT '',
+    last_practiced TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lr_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lr_practice (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill_id INTEGER NOT NULL,
+    practiced_on TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lr_steps_skill ON lr_steps(skill_id, seq);
+CREATE INDEX IF NOT EXISTS idx_lr_practice_skill ON lr_practice(skill_id, practiced_on);
+
 CREATE TABLE IF NOT EXISTS kg_nodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
