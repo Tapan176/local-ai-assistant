@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="style.css">
     <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+    <script defer src="orb.js"></script>
     <script defer src="app.js"></script>
     <script defer src="settings.js"></script>
     <script defer src="settings-integrations.js"></script>
@@ -41,7 +42,7 @@
         <!-- ── Top bar ─────────────────────────────────────────── -->
         <header class="topbar">
             <div class="brand">
-                <div class="orb" id="orb" aria-hidden="true"><span id="avatar-canvas"></span></div>
+                <div class="orb" id="orb" aria-hidden="true"></div>
                 <div class="brand-text">
                     <h1>Tapan<span class="brand-ai">AI</span></h1>
                     <span id="conn-pill" class="pill" data-state="connecting" role="status">
@@ -109,7 +110,7 @@
                     <div id="chat-history" class="messages" role="log" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
 
                     <section id="empty-state" class="empty">
-                        <div class="empty-orb" aria-hidden="true"></div>
+                        <button type="button" id="core" class="core" aria-label="Speak to Tapan" disabled><canvas id="core-canvas" aria-hidden="true"></canvas></button>
                         <h2 id="greeting">Hello</h2>
                         <p>What can I take care of? Tip: paste a whole list and I'll handle every item at once.</p>
                         <div class="starters">

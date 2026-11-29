@@ -2083,6 +2083,39 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     check("connections/routines: the script does not inject HTML", !/innerHTML|insertAdjacentHTML|outerHTML|onclick=/.test(connectJs));
   }
 
+  // ── The core animation ────────────────────────────────────────────
+  {
+    const orbJs = fs.readFileSync(ROOT + "orb.js", "utf8");
+    const fake = () => { const calls = []; const grad = { addColorStop() {} }; const ctx = new Proxy({}, { get: (t, k) => (k === "createRadialGradient" ? () => grad : k in t ? t[k] : (...a) => { calls.push(k); }), set: (t, k, v) => { t[k] = v; return true; } }); return { ctx, calls }; };
+    const o = boot({ routes: navRoutes(), speech: true }); authed(o); await wait(30);
+    check("core: the empty chat screen has the animated core as a named button that starts the microphone", o.$("core").tagName === "BUTTON" && !o.$("core").disabled && o.$("core").getAttribute("aria-label") === "Speak to Tapan");
+    o.$("core").click(); await wait(30);
+    check("core: tapping it starts voice input", o.recs.some((r) => !r.continuous && r.started === 1));
+    const f = fake();
+    o.w.HTMLCanvasElement.prototype.getContext = () => f.ctx;
+    let drawn = 0; o.w.requestAnimationFrame = (fn) => { drawn += 1; if (drawn < 4) setTimeout(() => fn(drawn * 100), 5); return drawn; }; o.w.cancelAnimationFrame = () => {};
+    o.w.eval(orbJs);
+    check("core: it draws on a canvas and keeps animating", o.w.TapanOrb.init() === true && o.w.TapanOrb.running() === true);
+    await wait(60);
+    check("core: a frame draws particles, links and rings", f.calls.filter((c) => c === "arc").length > 300 && f.calls.includes("stroke") && f.calls.includes("clearRect"));
+    check("core: its mood follows the app: idle, thinking, speaking", (() => { o.$("voice-toggle").classList.remove("active"); o.$("app").dataset.orb = "idle"; const a = o.w.TapanOrb._state(); o.$("app").dataset.orb = "thinking"; const b = o.w.TapanOrb._state(); o.$("app").dataset.orb = "speaking"; return a === "idle" && b === "thinking" && o.w.TapanOrb._state() === "speaking"; })());
+    o.w.TapanOrb.set("listening");
+    check("core: the wake word can make it listen", o.w.TapanOrb._state() === "listening");
+    o.w.TapanOrb.set(null); o.$("voice-toggle").classList.add("active");
+    check("core: and so does the microphone", o.w.TapanOrb._state() === "listening");
+    const none = boot({ routes: navRoutes() }); authed(none); await wait(30);
+    check("core: without speech support it is decoration, not a dead button", none.$("core").disabled && none.$("core").getAttribute("aria-hidden") === "true");
+    none.w.HTMLCanvasElement.prototype.getContext = () => null; none.w.eval(orbJs);
+    check("core: if a canvas cannot be used the static logo stays", none.w.TapanOrb.init() === false && !none.$("core").classList.contains("live"));
+    const calm = boot({ routes: navRoutes() }); authed(calm); await wait(20);
+    const g = fake(); let frames = 0;
+    calm.w.HTMLCanvasElement.prototype.getContext = () => g.ctx; calm.w.requestAnimationFrame = () => { frames += 1; return 1; };
+    calm.w.matchMedia = (q) => ({ matches: /reduced-motion/.test(q), addEventListener() {}, addListener() {} });
+    calm.w.eval(orbJs); calm.w.TapanOrb.init();
+    check("core: with reduced motion it draws one still picture and never animates", frames === 0 && g.calls.includes("arc"));
+    check("core: no 3D library is loaded and nothing injects HTML", !/innerHTML|THREE|https?:\/\//.test(orbJs));
+  }
+
   console.log(failures ? `\n${failures} FAILED` : "\nALL UI TESTS PASSED");
   process.exit(failures ? 1 : 0);
 })();

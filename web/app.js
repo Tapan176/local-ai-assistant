@@ -1,4 +1,4 @@
-// TAPAN_AI web client — chat, history, Today panel, voice and the live status orb.
+// TAPAN_AI web client — chat, history, Today panel, voice and the assistant's core animation.
 // No build step: plain browser JavaScript. Test hook: set window.__TAPAN_NO_AUTOINIT before loading to call init() yourself.
 
 // The server replaces the placeholder with this build's hash when it serves the file. Written split so the replacement
@@ -82,7 +82,7 @@ function bindDom() {
         updateBanner: $('update-banner'), updateReload: $('update-reload'),
         todayBtn: $('today-btn'), historyBtn: $('history-btn'), newBtn: $('new-chat-btn'), lockBtn: $('lock-btn'),
         voiceModeBtn: $('voice-mode-btn'), voiceModeLabel: $('voice-mode-label'), stopBtn: $('stop-speech-btn'),
-        orbCanvas: $('avatar-canvas'), srStatus: $('sr-status'),
+        core: $('core'), srStatus: $('sr-status'),
         topbar: document.querySelector('.topbar'), chatMain: document.querySelector('.chat'),
         installBtn: $('install-btn'), installBanner: $('install-banner'), installYes: $('install-yes'), installNo: $('install-no'),
         installSheet: $('install-sheet'), installSteps: $('install-steps'), installClose: $('install-close'),
@@ -1562,91 +1562,15 @@ function setWake(on, opts = {}) {
     startWake();                                              // inside the tap that turned it on, which some browsers require
 }
 
-// ── Status orb (small three.js scene; pauses when hidden or if reduced motion) ──
-let orb = null;
-let orbRaf = 0;
-let orbLast = 0;
-const reduceMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-function init3D() {
-    const container = dom.orbCanvas;
-    if (!window.THREE || !container) return;      // decorative: the CSS orb stays as the fallback
-    const T = window.THREE;
-    const size = container.clientWidth || 46;
-    const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(size, size, false);
-    container.appendChild(renderer.domElement);
-
-    const scene = new T.Scene();
-    const camera = new T.PerspectiveCamera(60, 1, 0.1, 100);
-    camera.position.z = 21;
-    const group = new T.Group();
-    scene.add(group);
-
-    const positions = [];
-    const colors = [];
-    const core = new T.Color(0x00ff88);
-    const depth = new T.Color(0x006a38);
-    for (let i = 0; i < 1100; i++) {                 // two hemispheres of points with gyri-like noise
-        const side = Math.random() > 0.5 ? 2.2 : -2.2;
-        const theta = 2 * Math.PI * Math.random();
-        const phi = Math.acos(2 * Math.random() - 1);
-        const r = 5 + Math.random() * 0.8 + Math.sin(theta * 8) * Math.cos(phi * 7) * 0.5;
-        let x = r * Math.sin(phi) * Math.cos(theta);
-        const y = r * Math.sin(phi) * Math.sin(theta) * 0.85;
-        const z = r * Math.cos(phi) * 1.1;
-        if ((side > 0 && x < 0) || (side < 0 && x > 0)) x *= 0.1;
-        const c = new T.Color().lerpColors(depth, core, Math.min(1, Math.hypot(x, y, z) / 6));
-        positions.push(x + side, y, z);
-        colors.push(c.r, c.g, c.b);
-    }
-    const pg = new T.BufferGeometry();
-    pg.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    pg.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-    const points = new T.Points(pg, new T.PointsMaterial({ size: 0.9, vertexColors: true, transparent: true, opacity: 0.95, blending: T.AdditiveBlending }));
-    group.add(points);
-
-    const linePos = [];
-    for (let i = 0; i < positions.length / 3 && linePos.length < 1800; i += 2) {
-        for (let j = i + 1; j < positions.length / 3; j += 9) {
-            const dx = positions[i * 3] - positions[j * 3], dy = positions[i * 3 + 1] - positions[j * 3 + 1], dz = positions[i * 3 + 2] - positions[j * 3 + 2];
-            const d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 < 3 && d2 > 0.1) linePos.push(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2], positions[j * 3], positions[j * 3 + 1], positions[j * 3 + 2]);
-        }
-    }
-    const lg = new T.BufferGeometry();
-    lg.setAttribute('position', new T.Float32BufferAttribute(linePos, 3));
-    const lines = new T.LineSegments(lg, new T.LineBasicMaterial({ color: 0x00ff88, transparent: true, opacity: 0.22, blending: T.AdditiveBlending }));
-    group.add(lines);
-
-    const ring = new T.Mesh(new T.RingGeometry(8.4, 8.7, 64), new T.MeshBasicMaterial({ color: 0x00ff88, side: T.DoubleSide, transparent: true, opacity: 0.45, blending: T.AdditiveBlending }));
-    ring.rotation.x = Math.PI / 2.3;
-    group.add(ring);
-
-    orb = { renderer, scene, camera, group, points, lines };
-    renderer.render(scene, camera);
-    startOrb();
+// The animated core on the empty chat screen; tapping it starts the microphone when the browser can listen.
+function initCore() {
+    if (window.TapanOrb) window.TapanOrb.init();
+    if (!dom.core) return;
+    const canTalk = Boolean(state.recognition);
+    dom.core.disabled = !canTalk;
+    if (!canTalk) dom.core.setAttribute('aria-hidden', 'true');          // nothing to press: it is only decoration then
+    dom.core.addEventListener('click', () => dom.voiceBtn.click());
 }
-
-function orbFrame(t) {
-    orbRaf = requestAnimationFrame(orbFrame);
-    if (t - orbLast < 33) return;                    // ~30 fps is plenty for a 46px orb
-    orbLast = t;
-    const mode = state.busy ? 'thinking' : state.isSpeaking ? 'speaking' : 'idle';
-    const s = t * 0.001;
-    orb.group.rotation.y += mode === 'thinking' ? 0.03 : mode === 'speaking' ? 0.014 : 0.004;
-    orb.group.scale.setScalar(mode === 'idle' ? 1 + Math.sin(s * 2) * 0.02 : 1 + Math.sin(s * (mode === 'thinking' ? 9 : 11)) * 0.06);
-    orb.points.material.size = mode === 'idle' ? 0.9 : 1.3;
-    orb.lines.material.opacity = mode === 'idle' ? 0.22 : 0.45;
-    orb.renderer.render(orb.scene, orb.camera);
-}
-
-function startOrb() {
-    if (!orb || orbRaf || document.hidden || reduceMotion) return;
-    orbRaf = requestAnimationFrame(orbFrame);
-}
-function stopOrb() { if (orbRaf) cancelAnimationFrame(orbRaf); orbRaf = 0; }
 
 // ── Install as an app (PWA) ───────────────────────────────────────
 const install = { event: null };
@@ -1919,8 +1843,8 @@ function bindEvents() {
         if (e.key === '/' && !typing && !state.authNeeded) { e.preventDefault(); dom.userInput.focus(); }
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { stopOrb(); stopWake(); }
-        else { startOrb(); resumeWake(); document.title = state.baseTitle; checkForUpdate(); if (state.conn === 'offline' || state.conn === 'reconnecting') connect(); }
+        if (document.hidden) stopWake();
+        else { resumeWake(); document.title = state.baseTitle; checkForUpdate(); if (state.conn === 'offline' || state.conn === 'reconnecting') connect(); }
     });
     window.addEventListener('online', () => { if (!state.authNeeded) connect(); });
     try {
@@ -1970,7 +1894,7 @@ function init() {
     updateInstallUI();
     registerServiceWorker();
     handleLaunchIntent();
-    try { init3D(); } catch (err) { console.warn('Status orb disabled:', err); }   // decorative: never break chat
+    try { initCore(); } catch (err) { console.warn('Core animation disabled:', err); }   // decorative: never break chat
     setInterval(() => { if (!document.hidden && !state.authNeeded && state.conn !== 'locked') refreshToday(true); }, 60000);
     connect();
     startNotifications();

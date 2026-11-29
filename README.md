@@ -169,6 +169,47 @@ your life and how they connect ("Zorya works at Quillon Labs", "Quillon Labs is 
   a Neo4j backend could replace it later without touching the assistant; for one person's life a hosted graph database adds a service
   to run and a size limit, and buys nothing at this scale.
 
+## How the assistant understands a request
+
+- **It looks before it answers.** When a message is about your own data (money, dues, money owed, spending, tasks, reminders, notes,
+  skills, calendar, email) or the weather, the app runs the matching *read-only* tools itself and hands the model the results as fresh,
+  authoritative data. A weak or free model can then no longer answer "you owe nothing" or invent a weather report. Only tools on a
+  read-only list can ever run this way (`src/agent/intent.py`).
+- **It knows what the app holds.** The prompt carries a map of areas and tools built from the registered tools, and the rule that facts
+  about you come only from tool results.
+- **Free fallback.** When paid models cannot be used it tries named tool-capable free models, then OpenRouter's free router
+  (`TAPAN_OPENROUTER_FREE_MODEL`). Free endpoints may log or train on what you send; set it blank to never use them. For dependable
+  answers, keep a few dollars of credit so the paid model is used.
+
+## Skills and learning
+
+The *Skills* section (left rail on desktop, *More* on a phone) tracks what you know (level 1 Beginner to 5 Expert), the level you want,
+a step-by-step plan per skill, practice time, a streak and what to practise today.
+
+- **Plans** are written by the AI from your level, target and notes; if it is unavailable you get a clearly labelled starter template.
+- **Coaching in chat**: *Teach me* a step, *Quiz me*, or *Check my level*.
+- **From chat**: "add SQL, level 3", "I practised guitar for 30 minutes", "make me a learning plan for Docker", "what should I practise today?".
+
+## Connections (calendar and email, read only)
+
+*Settings → Connections*:
+
+- **Calendar**: paste the private iCal address (Google: *Secret address in iCal format*; Outlook: published ICS; Apple: webcal link). Events
+  appear in chat answers and the briefing. Only `https` to public hosts; the address is treated as a password (never shown again or exported).
+- **Email**: your address and an **app password** (Gmail needs 2-step verification). The inbox is opened read-only; nothing is marked read,
+  sent, moved or deleted. Supported: Gmail, Outlook, Yahoo.
+- **Privacy**: when you ask about them, event titles or short previews go to the AI model provider to write the answer. The password and
+  address are stored in your database in clear text (like the Telegram token): protect the database and revoke the app password if in doubt.
+- **Safety**: emails, invites and web pages are written by strangers. Once a request has read any of them, the assistant cannot delete,
+  change, pay or remember anything in that same turn, and after reading email or calendar it cannot open web addresses or search (so
+  content cannot be smuggled out). A summary stays in the chat history, so still read confirmations before agreeing to changes.
+
+## Routines (automations)
+
+*Settings → Routines*, or in chat ("every weekday at 8:30 summarise my unread email and meetings"). The assistant runs the request at that
+time and sends the answer to chat, push and Telegram. Routines can **only read and report**; they run at most once a day, are skipped if
+more than three hours late, and each run uses the AI model.
+
 ## When the AI model is unavailable
 
 If OpenRouter refuses requests (most often **402: out of credit**, also a rejected key, rate limits or an outage) the assistant now:
@@ -196,6 +237,7 @@ anything). It goes to your phone notifications and Telegram (whichever are set u
 
 Off by default. Turn it on from the **Hey Tapan** switch in the top bar (desktop) or *More* (phone); turn it off the same way. It is remembered per device.
 
+- A strip above the message box shows whether it is listening and what it heard, so a mis-hearing is visible. It tolerates how speech engines write the name ("japan", "tappan"...), keeps listening for your request after the phrase, and restarts itself when the browser stops a session.
 - Say "Hey Tapan" and then your request, either in one breath ("Hey Tapan, what's the weather") or after a pause (it then opens the microphone for your request). Saying the name in normal conversation does not trigger it; the phrase must start with hey, hi, hello or ok.
 - **Honest limits**: a web app cannot listen in the background. It works only while the app is open and on screen, and stops when you switch away or lock the phone. A true always-listening assistant needs a native Android app.
 - **Privacy**: the listening is done by your browser's speech service (on Chrome and Edge that means audio goes to the browser maker). The switch says so when you turn it on. If the microphone is blocked, it switches itself off and tells you.
@@ -204,6 +246,11 @@ Off by default. Turn it on from the **Hey Tapan** switch in the top bar (desktop
 ## Your data
 
 *Settings → Your data → Download my data* gives you everything as one JSON file: chat history, memories, reminders, payments and EMIs, spending, subscriptions, tasks, notes, journal and the memory graph. It never contains your access token, Telegram token or notification keys (an allow-list, so a new secret can never slip in). The file is not encrypted: keep it private. Amounts are in minor units (paise).
+
+## The core
+
+The animated sphere on the empty chat screen is drawn on a plain canvas (no 3D library). It breathes when idle, ripples while listening,
+spins while thinking and pulses while speaking; tap it to talk. It rests when off screen and draws a still frame if you prefer reduced motion.
 
 ## Pictures in chat
 

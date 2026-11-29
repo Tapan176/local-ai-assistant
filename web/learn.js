@@ -160,6 +160,7 @@
         const head = h('div', 'sk-head');
         const toggle = btn(s.name, () => { S.ui.open = open ? null : s.id; S.focusNext = `plan-toggle:${s.id}`; S.form = null; paint(); }, 'sk-toggle', `plan-toggle:${s.id}`);
         toggle.setAttribute('aria-expanded', String(open));
+        const arrow = h('span', 'sk-arrow'); arrow.setAttribute('aria-hidden', 'true'); toggle.prepend(arrow);      // drawn, so it is not read out
         const title = h('h3', 'sk-name'); title.appendChild(toggle);
         head.append(title, h('span', 'mn-chip', `${s.level_name} → ${s.target_name}`));
         c.appendChild(head);

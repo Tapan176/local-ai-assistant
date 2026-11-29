@@ -62,6 +62,19 @@ Constraints that shape every choice: one user, free tiers (Render free sleeps, S
 - Login hardening: optional passkey instead of a pasted token; per-device sessions you can revoke.
 - Health dashboard: scheduler heartbeat, push delivery rate, last backup, model failures (some exists under Status).
 
+## Already delivered since this plan was written
+
+Calendar and email connectors (read only), routines, a safety rule for outside content, grounding of answers in the user's data,
+skills and learning, and the animated core. Still open from the groups above: calendar and email *writing* (with approval), documents
+search, nudges and weekly review (routines cover part of this), restore from export, undo log, spend meter, native Android app.
+
+## Ideas worth borrowing from other open-source assistants
+
+- Scheduled agent routines with approval before anything is saved (seen in `amanimran786/jarvis-ai`); our routines are read only today.
+- A skills format other tools share (the agentskills.io standard, used by OpenJarvis) for plug-in tools.
+- A desktop overlay and screen actions (PersonalJarvis): only possible with a desktop or native app.
+- Many more connectors through a broker service (GAIA, Composio style): more power, but a third party then holds your tokens.
+
 ## Suggested order
 
 1. **Phase 2.0 (small, high value):** smart nudges and weekly review, receipt-to-ledger confirm step, data **import/restore**, undo log, LLM spend meter.
