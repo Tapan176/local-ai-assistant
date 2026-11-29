@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from src.agent import digest, recurrence, timeutil, vision
+from src.agent import digest, recurrence, routines, timeutil, vision
 from src.agent.loop import AgentLoop, EventCallback, summarize_steps
 from src.config.settings import Settings
 from src.core.orchestrator import Orchestrator
@@ -140,6 +140,9 @@ class ReminderScheduler:
         self._task: asyncio.Task | None = None
         self._digest_config: dict[str, Any] = {"enabled": False, "time": "08:00"}
         self._digest_checked = float("-inf")
+        self.agent: Any = None                     # set by the app: routines need the agent, reminders do not
+        self._routines_checked = float("-inf")
+        self._routine_tasks: set[asyncio.Task] = set()
         # Heartbeat shown on the Status screen: lets you tell "server was asleep" from "scheduler is broken".
         self.stats: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "ticks": 0, "last_tick_at": None,
                                       "fired_total": 0, "last_fired_at": None, "errors": 0, "last_error": None}
@@ -166,7 +169,22 @@ class ReminderScheduler:
                 self.stats["last_error"] = f"{type(exc).__name__}: {exc}"[:300]
                 logger.exception("Reminder scheduler tick failed")
             await self._digest()
+            await self._routines()
             await asyncio.sleep(self.settings.reminder_poll_seconds)
+
+    async def _routines(self) -> None:
+        """Start any routine that is due. Each runs on its own (a model call takes a while; reminders must not wait for it)."""
+        if self.agent is None or time.monotonic() - self._routines_checked < 60:
+            return
+        self._routines_checked = time.monotonic()
+        try:
+            for routine in await routines.due_now(self.store, self.settings):
+                task = asyncio.create_task(routines.run_one(self.store, self.settings, self.agent, self.push, routine))
+                self._routine_tasks.add(task)
+                task.add_done_callback(self._routine_tasks.discard)
+                self.stats["routine_started_at"] = datetime.now(timezone.utc).isoformat()
+        except Exception:
+            logger.exception("Checking routines failed")
 
     async def _digest(self) -> None:
         """The morning briefing, if it is switched on and due. The setting is cached for a minute: reading it every 20 s is a wasted round trip."""

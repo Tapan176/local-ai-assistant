@@ -108,6 +108,9 @@ _TABLES = {
         status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, completed_at TEXT,
         project TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', reminder_id BIGINT,
         remind TEXT NOT NULL DEFAULT ''""",
+    "routines": """
+        id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, at_time TEXT NOT NULL, days TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1, last_run TEXT, last_result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL""",
     "lr_skills": """
         id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, name_key TEXT UNIQUE NOT NULL, category TEXT NOT NULL DEFAULT '',
         level INTEGER NOT NULL DEFAULT 1, target INTEGER NOT NULL DEFAULT 2, notes TEXT NOT NULL DEFAULT '', last_practiced TEXT,

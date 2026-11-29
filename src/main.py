@@ -199,6 +199,10 @@ async def build_runtime(settings: Settings | None = None) -> Runtime:
     telegram.handler = telegram_chat
     notifier = Notifier(push=push_service, telegram=telegram)       # every channel, each isolated from the others' failures
 
+    scheduler = ReminderScheduler(sqlite_store, settings, push=notifier)
+    if settings.agent_enabled and settings.llm_provider.lower() != "mock":
+        scheduler.agent = agent                       # routines run through the agent (read-only tools)
+
     return Runtime(
         settings=settings,
         sqlite_store=sqlite_store,
@@ -208,7 +212,7 @@ async def build_runtime(settings: Settings | None = None) -> Runtime:
         result_verifier=result_verifier,
         health_checker=health_checker,
         registry=registry,
-        scheduler=ReminderScheduler(sqlite_store, settings, push=notifier),
+        scheduler=scheduler,
         push=push_service,
         telegram=telegram,
         http=http,

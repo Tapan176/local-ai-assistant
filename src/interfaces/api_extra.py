@@ -16,7 +16,7 @@ from src.agent import actions, timeutil, weather
 from src.agent import digest, expenses
 from src.agent import export as data_export
 from src.config.settings import Settings
-from src.interfaces import api_expenses, api_graph, api_learning, api_telegram, api_workspace
+from src.interfaces import api_connect, api_expenses, api_graph, api_learning, api_telegram, api_workspace
 
 CLIENT_REPORT_LIMIT = 8
 
@@ -68,6 +68,7 @@ def register(app: FastAPI, *, runtime: Any, settings: Settings, require_auth: Ca
     api_workspace.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
     api_graph.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
     api_learning.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
+    api_connect.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
 
     @app.get("/api/digest", dependencies=[Depends(require_auth)])
     async def digest_get() -> dict[str, Any]:

@@ -68,6 +68,30 @@ def _bounded(text: str, limit: int = 1500) -> str:
     return text if len(text) <= limit else text[:limit] + " …[older message shortened; use search_history for the rest]"
 
 
+# Outside content (email, calendar entries, web pages) can contain instructions written by strangers. Once a turn has read any of it,
+# these tools are refused for the rest of that turn: nothing is deleted, changed, paid or remembered because a message said so.
+PRIVATE_SOURCES = frozenset({"check_email", "calendar_events"})
+OUTSIDE_SOURCES = PRIVATE_SOURCES | frozenset({"web_search", "fetch_url"})
+BLOCKED_AFTER_OUTSIDE = frozenset({
+    "forget", "forget_entity", "remember", "link_entities", "describe_entity", "set_home_location", "delete_task", "delete_note", "cancel_reminder",
+    "delete_routine", "create_routine", "mark_emi_paid", "add_payment_plan", "add_owed_payment", "add_subscription", "log_expense",
+    "save_skill", "save_learning_plan", "complete_learning_step", "log_practice", "write_file", "open_url", "open_app",
+    "delete_financial_record", "record_transaction",
+})
+# After reading private content, also refuse anything that sends a chosen address or text out of the server (it could carry the content away).
+BLOCKED_AFTER_PRIVATE = frozenset({"fetch_url", "web_search", "open_url"})
+
+
+def refusal(name: str, seen: set[str]) -> str:
+    """Why this tool may not run now, or ''."""
+    if seen & PRIVATE_SOURCES and name in BLOCKED_AFTER_PRIVATE:
+        return "Blocked for safety: this turn has read email or calendar entries, so no web address or search may be sent now. Tell the user to ask in a new message."
+    if seen & OUTSIDE_SOURCES and name in BLOCKED_AFTER_OUTSIDE:
+        return ("Blocked for safety: this turn has read outside content (email, calendar or a web page), so nothing is deleted, changed or remembered now. "
+                "Tell the user what you would do and ask them to request it in a new message.")
+    return ""
+
+
 # (area shown to the model, the skills that serve it). Only skills that are registered are listed, so an unconnected integration is invisible.
 CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Money: payments, EMIs, bills, money owed, banks", ("expense_summary", "add_payment_plan", "add_owed_payment", "mark_emi_paid")),
@@ -76,8 +100,9 @@ CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Work: tasks, projects, work notes", ("list_tasks", "add_task", "complete_task", "delete_task", "add_work_note")),
     ("Growth: learnings, lessons, quotes, thoughts, rulebook", ("save_growth_note", "search_notebook", "daily_principle")),
     ("Skills and learning: skill levels, practice, learning roadmaps", ("list_skills", "save_skill", "log_practice", "learning_overview", "save_learning_plan", "complete_learning_step")),
-    ("Calendar (read only)", ("calendar_events",)),
-    ("Email (read only)", ("check_email",)),
+    ("Calendar (read only; the user connects it in Settings)", ("calendar_events",)),
+    ("Email (read only; the user connects it in Settings)", ("check_email",)),
+    ("Automations: routines that run by themselves on a schedule and report", ("create_routine", "list_routines", "delete_routine")),
     ("Memory: facts, past conversations, people and how they connect", ("remember", "recall", "search_history", "forget", "link_entities", "describe_entity", "recall_connections", "forget_entity")),
     ("The web and weather", ("web_search", "fetch_url", "get_weather", "set_home_location")),
     ("General", ("calculate", "get_current_time", "add_note", "search_notes")),
@@ -165,7 +190,8 @@ class AgentLoop:
         return messages
 
     # ── main entry ──────────────────────────────────────────────────
-    async def run(self, session_id: str, user_text: str, on_event: EventCallback | None = None) -> AgentResult | None:
+    async def run(self, session_id: str, user_text: str, on_event: EventCallback | None = None, *,
+                  allowed_tools: frozenset[str] | None = None, ground_on: str | None = None) -> AgentResult | None:
         """Return the agent's answer, or None if no LLM provider could be reached."""
         ctx = self._ctx_factory(session_id)
 
@@ -178,7 +204,8 @@ class AgentLoop:
 
         prompt, history = await asyncio.gather(self._system_prompt(ctx, user_text), self._history(session_id))
         # Questions about the user's own data are looked up here, by the app, before the model says anything (see intent.py).
-        planned = intent.plan(user_text, set(self.registry.names()))
+        available = set(self.registry.names()) if allowed_tools is None else set(self.registry.names()) & allowed_tools
+        planned = intent.plan(user_text if ground_on is None else ground_on, available)
         grounded = await asyncio.gather(*(self._run_tool({"name": n, "arguments": a}, ctx, emit) for n, a in planned))
         prompt += intent.render([(g.name, g.ok, g.result) for g in grounded])
         messages: list[dict[str, Any]] = [
@@ -186,8 +213,9 @@ class AgentLoop:
             *history,
             {"role": "user", "content": user_text},
         ]
-        tools = self.registry.tools()
+        tools = [t for t in self.registry.tools() if t["function"]["name"] in available]
         result = AgentResult(text="", prefetched=list(grounded))
+        seen = {g.name for g in grounded if g.ok}                 # which outside sources this turn has already read
 
         for round_no in range(1, self.settings.agent_max_steps + 1):
             reply = await self.llm.complete(messages, tools=tools, temperature=0.3)
@@ -200,7 +228,8 @@ class AgentLoop:
                 return result
 
             messages.append(reply.assistant_message())
-            steps = await asyncio.gather(*(self._run_tool(call, ctx, emit) for call in reply.tool_calls))
+            steps = await asyncio.gather(*(self._run_tool(call, ctx, emit, blocked=self._blocked(call["name"], seen, available)) for call in reply.tool_calls))
+            seen |= {s.name for s in steps if s.ok}
             for call, step in zip(reply.tool_calls, steps):
                 result.steps.append(step)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "name": call["name"], "content": step.result})
@@ -213,11 +242,17 @@ class AgentLoop:
         result.text = (final.content if final else "") or "I ran out of steps before finishing — ask me to continue."
         return result
 
-    async def _run_tool(self, call: dict[str, Any], ctx: SkillContext, emit: EventCallback) -> ToolStep:
+    @staticmethod
+    def _blocked(name: str, seen: set[str], available: set[str]) -> str:
+        if name not in available:
+            return f"The tool '{name}' is not available here."
+        return refusal(name, seen)
+
+    async def _run_tool(self, call: dict[str, Any], ctx: SkillContext, emit: EventCallback, blocked: str = "") -> ToolStep:
         name, args = call["name"], call["arguments"]
         await emit({"type": "tool_start", "name": name, "arguments": args})
         started = time.monotonic()
-        ok, text = await self.registry.execute(name, args, ctx)
+        ok, text = (False, blocked) if blocked else await self.registry.execute(name, args, ctx)
         ms = int((time.monotonic() - started) * 1000)
         await emit({"type": "tool_end", "name": name, "ok": ok, "ms": ms})
         logger.info("tool %s ok=%s %dms", name, ok, ms, extra={"event": "tool_call", "context": {"tool": name, "ok": ok}})

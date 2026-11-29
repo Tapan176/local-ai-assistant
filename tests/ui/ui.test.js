@@ -16,6 +16,7 @@ const themeJs = fs.readFileSync(ROOT + "theme.js", "utf8");
 const workJs = fs.readFileSync(ROOT + "work.js", "utf8");
 const growthJs = fs.readFileSync(ROOT + "growth.js", "utf8");
 const learnJs = fs.readFileSync(ROOT + "learn.js", "utf8");
+const connectJs = fs.readFileSync(ROOT + "settings-connect.js", "utf8");
 const memoryJs = fs.readFileSync(ROOT + "settings-memory.js", "utf8");
 
 let failures = 0;
@@ -90,6 +91,7 @@ function boot({ storage = {}, coarse = false, routes: extra = {}, url, ua, stand
   w.eval(settingsJs);
   w.eval(integrationsJs);
   w.eval(memoryJs);
+  w.eval(connectJs);
   w.eval(moneyJs);
   w.eval(moneySpendJs);
   w.eval(kitJs);
@@ -2020,6 +2022,65 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     [...more.w.document.querySelectorAll('.bnav-btn[data-dest="more"]')].forEach((b) => b.click()); await wait(20);
     more.$("more-skills").click(); await wait(80);
     check("skills: on a phone it opens from the More menu", more.$("tab-skills").getAttribute("aria-selected") === "true" && !more.$("panel-skills").classList.contains("hidden"));
+  }
+
+  // ── Connections and routines ──────────────────────────────────────
+  {
+    let conn, rts;
+    const writes = [];
+    const open = async (id) => {
+      const t = boot({ drawer: true, routes: m0Routes({ "GET /api/connections": () => conn, "GET /api/routines": () => rts }) });
+      const real = t.w.fetch;
+      t.w.fetch = async (url, o = {}) => {
+        const method = (o.method || "GET").toUpperCase();
+        if (method !== "GET" && /\/api\/(connections|routines)/.test(url)) {
+          writes.push({ method, url, body: o.body ? JSON.parse(o.body) : undefined });
+          if (/calendar$/.test(url) && writes[writes.length - 1].body && /bad/.test(writes[writes.length - 1].body.url)) return { ok: false, status: 400, json: async () => ({ detail: "That address does not return a calendar." }) };
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return real(url, o);
+      };
+      authed(t); await wait(40);
+      t.$("today-btn").click(); t.$("tab-settings").click(); await wait(120);
+      const sec = [...t.$("panel-settings").querySelectorAll("details.set-sec")].find((d) => d.dataset.id === id);
+      sec.open = true; sec.dispatchEvent(new t.w.Event("toggle")); await wait(150);
+      t.body = sec.querySelector(".set-body");
+      t.button = (re) => [...t.body.querySelectorAll("button")].find((b) => re.test(b.getAttribute("aria-label") || b.textContent));
+      t.submit = async (label) => { t.body.querySelector(`form[aria-label="${label}"]`).dispatchEvent(new t.w.Event("submit", { bubbles: true, cancelable: true })); await wait(150); };
+      return t;
+    };
+    const providers = { "imap.gmail.com": "Gmail" };
+    conn = { calendars: [{ name: "Work", host: "calendar.google.com" }], email: { connected: false, address: "", provider: "", providers } };
+    let c = await open("connections");
+    check("connections: says both are read only and that previews go to the model provider", /read only/.test(c.body.textContent) && /sent to the AI model provider/.test(c.body.textContent) && /free models may log/.test(c.body.textContent));
+    check("connections: a calendar shows its name and host only", /Work · calendar\.google\.com/.test(c.body.textContent));
+    check("connections: the secret address and the app password are hidden as typed", c.body.querySelector('input[name="calendar-url"]').type === "password" && c.body.querySelector('input[name="email-password"]').type === "password");
+    check("connections: every field is labelled", [...c.body.querySelectorAll("input, select")].every((i) => i.closest("label")));
+    c.body.querySelector('input[name="calendar-url"]').value = "https://example.org/bad.ics"; await c.submit("Add a calendar");
+    check("connections: the server's reason is shown by the form", /does not return a calendar/.test(c.body.textContent));
+    c.body.querySelector('input[name="email-address"]').value = "me@example.com"; c.body.querySelector('input[name="email-password"]').value = "abcd efgh ijkl mnop"; writes.length = 0; await c.submit("Connect email");
+    check("connections: connecting email sends address, password and provider once", writes.length === 1 && writes[0].body.address === "me@example.com" && writes[0].body.host === "imap.gmail.com");
+    const rm = c.button(/^Remove the calendar Work$/) || (await open("connections")).button(/^Remove the calendar Work$/);
+    writes.length = 0; rm.click(); await wait(20); check("connections: removing needs two taps", writes.length === 0); rm.click(); await wait(120);
+    check("connections: ...then removes by name", writes[0].method === "DELETE" && /name=Work/.test(writes[0].url));
+    conn = { calendars: [], email: { connected: true, address: "me@example.com", provider: "Gmail", providers } };
+    c = await open("connections");
+    check("connections: a connected mailbox is shown with a disconnect button and no password box", /me@example\.com · Gmail · read only/.test(c.body.textContent) && c.button(/Disconnect email/) && !c.body.querySelector('input[name="email-password"]'));
+
+    rts = { timezone: "Asia/Kolkata", max: 10, routines: [{ id: 3, title: "Morning scan", prompt: "summarise my email", time: "08:30", days: ["mon", "tue", "wed", "thu", "fri"], enabled: true, last_run: "2026-11-30", last_result: "Two emails." }] };
+    let r = await open("routines");
+    check("routines: explains it only reads and reports", /only read and report/.test(r.body.textContent) && /never adds, changes, sends or deletes/.test(r.body.textContent));
+    check("routines: shows time, days and the last answer", /08:30 · mon, tue, wed, thu, fri/.test(r.body.textContent) && /Two emails\./.test(r.body.textContent));
+    writes.length = 0; r.button(/^Run Morning scan now$/).click(); await wait(80);
+    check("routines: 'Run now' starts it and says where the answer appears", writes[0].url.endsWith("/api/routines/3/run") && /appear in the chat/.test(r.$("toast").textContent));
+    writes.length = 0; r.button(/^Turn off Morning scan$/).click(); await wait(120);
+    check("routines: switching off saves enabled: false", writes[0].method === "PATCH" && writes[0].body.enabled === false);
+    r = await open("routines");
+    r.button(/^Money check$/).click();
+    check("routines: an example fills the form without saving", r.body.querySelector('input[name="routine-title"]').value === "Money check" && /due in the next 7 days/.test(r.body.querySelector("textarea").value));
+    writes.length = 0; await r.submit("New routine");
+    check("routines: saving sends the name, request, time and days", writes[0].body.title === "Money check" && writes[0].body.time === "19:00" && writes[0].body.days === "mon");
+    check("connections/routines: the script does not inject HTML", !/innerHTML|insertAdjacentHTML|outerHTML|onclick=/.test(connectJs));
   }
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL UI TESTS PASSED");

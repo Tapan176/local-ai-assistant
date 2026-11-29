@@ -8,6 +8,7 @@ from typing import Any
 from src.agent import recurrence, timeutil
 from src.agent.skill import SkillContext, SkillRegistry, schema
 from src.agent import weather
+from src.integrations import calendar_ics
 
 
 async def build_briefing(ctx: SkillContext) -> dict[str, Any]:
@@ -48,6 +49,15 @@ async def build_briefing(ctx: SkillContext) -> dict[str, Any]:
         "open_tasks": tasks,
         "events_today": events,
     }
+    # Connected calendars (if any) join today's events; a slow or broken calendar never delays or breaks the briefing.
+    try:
+        got = await asyncio.wait_for(calendar_ics.events(store, ctx.http, settings, days=1), timeout=10)
+        if got["connected"]:
+            briefing["events_today"] = [*briefing["events_today"], *({"title": e["title"], "start_at": e["start"], "location": e["location"]} for e in got["events"])]
+            if got["problems"]:
+                briefing["calendar_problems"] = got["problems"]
+    except Exception:  # noqa: BLE001
+        briefing["calendar_problems"] = ["The calendar could not be read just now."]
     # Weather is a nice-to-have: it must never slow down or break the briefing, and when it is missing we say why.
     try:
         place = await asyncio.wait_for(weather.home_place(store, settings, ctx.http), timeout=8)

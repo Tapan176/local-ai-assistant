@@ -737,3 +737,13 @@ async def test_skills_and_learning_work_on_postgres(pg, settings):
     assert s["steps_done"] == 1 and s["minutes_week"] == 25 and (await learning.overview(pg, settings))["streak_days"] == 1
     assert await learning.delete_skill(pg, s["id"]) == "Docker"
     assert (await pg.fetchone("SELECT COUNT(*) AS n FROM lr_steps"))["n"] == 0
+
+
+async def test_routines_claim_once_on_postgres(pg):
+    import asyncio
+
+    from src.agent import routines
+
+    r = await routines.create(pg, "Morning", "summarise my day", "09:00")
+    got = await asyncio.gather(*(routines.claim(pg, r["id"], "2026-11-30") for _ in range(5)))
+    assert got.count(True) == 1 and (await routines.get(pg, r["id"]))["last_run"] == "2026-11-30"

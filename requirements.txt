@@ -12,3 +12,5 @@ websockets>=12.0
 pywebpush>=2.0.0  # Web Push for reminder notifications (optional at import time; the app runs without it)
 psycopg[binary,pool]>=3.2  # Postgres backend (Supabase); only imported when TAPAN_DATABASE_URL is set
 tzdata>=2024.1  # IANA timezones on Windows / slim containers
+icalendar>=6.0  # calendar connector (read only, private ICS address)
+recurring-ical-events>=3.3  # expands repeating calendar events

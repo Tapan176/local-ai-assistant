@@ -942,3 +942,8 @@ h1 { font: 650 1.12rem/1 var(--font-ui); letter-spacing: -0.2px; display: flex; 
 .sk-step-text { display: grid; gap: 2px; overflow-wrap: anywhere; min-width: 0; }
 .sk-step.done strong { text-decoration: line-through; color: var(--muted); }
 .sk-suggest { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ── Connections and routines (Settings) ──────────────────── */
+.cn-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 0; overflow-wrap: anywhere; }
+.cn-ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.set-help summary { cursor: pointer; color: var(--accent); min-height: 32px; display: flex; align-items: center; }
