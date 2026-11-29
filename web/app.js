@@ -312,6 +312,7 @@ function renderInto(bubble, text, role) {
         }
         // Assistant text may echo web content: always sanitize before injecting HTML.
         bubble.innerHTML = DOMPurify.sanitize(marked.parse(text, { breaks: true, gfm: true }));
+        bubble.querySelectorAll('pre, table').forEach((el) => { el.tabIndex = 0; });        // wide code and tables scroll sideways: reachable by keyboard too
     } else {
         bubble.textContent = text;                 // plain text (line breaks kept by CSS); never interpreted as HTML
     }
@@ -363,6 +364,7 @@ function addMessage(text, role, opts = {}) {
     }
     if (text) {
         const bubble = h('div', 'bubble');
+        bubble.tabIndex = -1;                               // focusable: a tap on a word must not open the browser's search panel
         renderInto(bubble, text, role);
         body.appendChild(bubble);
     }

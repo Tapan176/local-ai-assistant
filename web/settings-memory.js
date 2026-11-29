@@ -136,6 +136,7 @@
             container.appendChild(el('p', 'set-note', 'What it would say right now:'));
             const box = el('pre', 'digest-preview');
             box.textContent = `${d.preview.title}\n${d.preview.body}`;
+            box.tabIndex = -1;
             container.appendChild(box);
             container.appendChild(button('Send it to me now', async (e) => {
                 const btn = e.currentTarget; btn.disabled = true;

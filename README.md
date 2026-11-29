@@ -215,7 +215,7 @@ more than three hours late, and each run uses the AI model.
 If OpenRouter refuses requests (most often **402: out of credit**, also a rejected key, rate limits or an outage) the assistant now:
 
 - tries a **free model** as a last resort (`TAPAN_OPENROUTER_FREE_MODEL`, default `openrouter/free`; blank turns it off), and asks for a smaller reply when the balance is low but not empty;
-- stops retrying a provider that said "no credit" or "bad key" for 10 to 15 minutes, so replies are not slowed by failing calls;
+- pauses a provider that refused: 90 seconds after "no credit" (so chat returns soon after you add credit), 5 minutes after a rejected key;
 - tells you **why** in plain words in the chat and on *Settings → Status*, instead of guessing;
 - answers in an honest **basic mode**: it says nothing was changed, and still gives your day (due EMIs, tasks, reminders) when you ask for a briefing.
 
@@ -246,6 +246,20 @@ Off by default. Turn it on from the **Hey Tapan** switch in the top bar (desktop
 ## Your data
 
 *Settings → Your data → Download my data* gives you everything as one JSON file: chat history, memories, reminders, payments and EMIs, spending, subscriptions, tasks, notes, journal and the memory graph. It never contains your access token, Telegram token or notification keys (an allow-list, so a new secret can never slip in). The file is not encrypted: keep it private. Amounts are in minor units (paise).
+
+## Look and layout
+
+A "command deck" theme (`web/hud.css`) in dark and light: removing that one stylesheet link restores the plain design; layout rules live
+in `web/style.css`. The home screen sizes itself from the room it actually has, dialogs scroll on short screens, and the message box never
+hides behind the bottom bar. On Android, the app's own text is not selectable and copyable text is focusable, so tapping a word does not
+open Chrome's search panel.
+
+## End-to-end test
+
+`pip install pgserver`, then `python tests/e2e/run_server.py` in one terminal and `node tests/e2e/e2e.js` in another (needs
+`playwright-core` and an installed Edge or Chrome: set `PLAYWRIGHT` and `BROWSER` if they are not found). It runs the real app on real
+Postgres with a stand-in AI model: unlocking, chat and tools, grounding, every screen on desktop and phone, routines, export, pictures,
+the wake word, and behaviour when the AI provider has no credit.
 
 ## The core
 

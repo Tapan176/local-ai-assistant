@@ -862,11 +862,12 @@ h1 { font: 650 1.12rem/1 var(--font-ui); letter-spacing: -0.2px; display: flex; 
 /* ── Desktop: a left navigation rail instead of the cramped tab row ─ */
 .only-wide { display: none; }
 @media (min-width: 1001px) {
-    .app { display: grid; grid-template-columns: 88px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+    .app { display: grid; grid-template-columns: 88px minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
     .app > .topbar { grid-column: 2; grid-row: 1; }
-    .app > .update-banner, .app > .install-banner { grid-column: 2; grid-row: 2; }
-    .app > .layout { grid-column: 2; grid-row: 3; grid-template-columns: minmax(0, 1fr) 390px; }
-    .bnav { grid-column: 1; grid-row: 1 / 4; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 18px 10px; position: relative; }
+    .app > .update-banner { grid-column: 2; grid-row: 2; }
+    .app > .install-banner { grid-column: 2; grid-row: 3; }
+    .app > .layout { grid-column: 2; grid-row: 4; grid-template-columns: minmax(0, 1fr) 390px; }
+    .bnav { grid-column: 1; grid-row: 1 / 5; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 18px 10px; position: relative; }
     .bnav-btn[data-dest="chat"], .bnav-btn[data-dest="more"] { display: none; }
     .bnav-btn.only-wide { display: flex; }
     .bnav-btn { min-height: 62px; border-radius: 16px; }
@@ -956,11 +957,81 @@ h1 { font: 650 1.12rem/1 var(--font-ui); letter-spacing: -0.2px; display: flex; 
 .core canvas { width: 100%; height: 100%; display: block; }
 .core.live { background: none; }
 .core:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-height: 760px) { .core { width: 128px; } }
-@media (max-height: 620px) { .core { display: none; } }
 /* a faint star-field and horizon grid behind the empty screen, so it feels like a place, not a blank page */
-.empty { position: relative; isolation: isolate; }
+.empty { isolation: isolate; }                    /* stays absolute: it must never grow past the message area */
 .empty::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0.5;
     background-image: radial-gradient(rgba(var(--accent-rgb), 0.55) 1px, transparent 1.6px), radial-gradient(rgba(var(--accent-rgb), 0.35) 1px, transparent 1.6px);
     background-size: 90px 90px, 140px 140px; background-position: 12px 18px, 60px 70px;
     -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 0%, transparent 70%); mask-image: radial-gradient(ellipse at 50% 30%, #000 0%, transparent 70%); }
+
+/* ══ Home screen: sized by the space it actually has ═════════════════ */
+.messages-wrap { container: stage / size; overflow: hidden; }
+.empty { justify-content: flex-start; overscroll-behavior: contain; }
+.empty > * { flex: none; max-width: 100%; }
+.empty > :first-child { margin-top: auto; }          /* centred when there is room, scrollable from the top when there is not */
+.empty > :last-child { margin-bottom: auto; }
+.core { width: clamp(96px, 30cqh, 260px); max-width: 64cqw; }
+@container stage (max-height: 560px) {
+    .empty { gap: 6px; padding-top: 10px; padding-bottom: 10px; }
+    .core { width: clamp(80px, 24cqh, 140px); }
+    .empty h2 { font-size: 1.25rem; margin: 0; }
+    .empty p { font-size: 0.85rem; }
+    .starters { margin-top: 4px; gap: 8px; }
+    .starter { flex-direction: row; align-items: center; gap: 10px; min-height: 44px; padding: 7px 10px; }
+    .starter .s-ico { width: 30px; height: 30px; flex: none; }
+    .starter .s-ico svg { width: 18px; height: 18px; }
+    .starter small { display: none; }
+}
+@container stage (max-height: 430px) {
+    .core { display: none; }
+    .empty p { display: none; }
+}
+@container stage (min-width: 560px) and (max-height: 430px) { .starters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container stage (max-width: 559px) { .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.starter b { overflow-wrap: anywhere; min-width: 0; }
+
+/* ══ Short and narrow screens ════════════════════════════════════════ */
+/* a dialog taller than the screen (a phone on its side) scrolls instead of pushing its buttons out of reach */
+.sheet-card { max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); overflow-y: auto; overscroll-behavior: contain; }
+.sheet-card > * { flex: none; }
+.more-item.static { flex-wrap: wrap; row-gap: 8px; }
+/* the message box may grow, but never so far that the conversation disappears */
+#user-input { max-height: min(180px, 24vh); max-height: min(180px, 24dvh); }
+@media (max-height: 520px) {
+    #user-input { max-height: max(44px, 18vh); max-height: max(44px, 18dvh); }
+    .attach-tray { margin-bottom: 4px; flex-wrap: nowrap; overflow-x: auto; padding-top: 8px; }
+    .attach-chip { width: 44px; height: 44px; flex: none; }
+    .hey-chip { margin-bottom: 4px; padding-top: 2px; padding-bottom: 2px; }
+}
+
+/* ══ No "search this word" pop-ups ═══════════════════════════════════
+   Chrome on Android opens a Google search panel when a word on a page is tapped ("Touch to Search"). It skips text that cannot be
+   selected and elements that can take focus. So the app's own words are not selectable; the things worth copying (messages, notes,
+   answers, what you type) stay selectable, and carry tabindex="-1" so that a tap on them does not open a search either. */
+body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+input, textarea, [contenteditable="true"], .bubble, .bubble *, .digest-preview, .wk-note-body, .wk-note-rule, pre, code, .selectable { -webkit-user-select: text; user-select: text; }
+.bubble:focus:not(:focus-visible), .digest-preview:focus:not(:focus-visible), .wk-note-body:focus:not(:focus-visible), .wk-note-rule:focus:not(:focus-visible) { outline: none; }
+
+/* if the message box, the strip and attached pictures still need more room than a very short screen has, the box scrolls; it is never
+   cut off behind the bottom bar, and the conversation always keeps a sliver */
+.messages-wrap { min-height: 44px; }
+.composer { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hey-chip #hey-label { flex: none; white-space: nowrap; }
+.hey-chip { flex-wrap: nowrap; }
+@media (max-height: 600px) {
+    #user-input { max-height: max(44px, 17vh); max-height: max(44px, 17dvh); }
+    .attach-tray { margin-bottom: 4px; flex-wrap: nowrap; overflow-x: auto; padding-top: 8px; }
+    .attach-chip { width: 48px; height: 48px; flex: none; }
+    .install-banner { display: none; }
+}
+@media (max-height: 520px) {
+    .update-banner { margin-top: 0; margin-bottom: 0; padding-top: 2px; padding-bottom: 2px; font-size: 0.85rem; }
+    .update-banner button { min-height: 34px; }
+    .topbar { padding-top: calc(2px + env(safe-area-inset-top)); padding-bottom: 2px; }
+    .topbar .btn, .topbar .icon-btn { height: 38px; min-height: 38px; }
+}
+/* a table keeps its words whole and scrolls sideways inside the bubble instead of breaking them letter by letter */
+.bubble table th, .bubble table td { word-break: normal; overflow-wrap: normal; }
+.bubble table td, .bubble table th { white-space: nowrap; }
+/* large monitors: use the width instead of leaving wide empty margins */
+@media (min-width: 1500px) { .app { max-width: 1680px; } .app > .layout { grid-template-columns: minmax(0, 1fr) 450px; } }

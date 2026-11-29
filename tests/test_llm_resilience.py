@@ -43,7 +43,23 @@ async def test_no_credit_is_explained_and_not_retried_on_every_message():
     before = len(calls)
     assert await c.complete(MSG) is None                                  # the second message does not hammer a provider that said 402
     assert len(calls) == before
-    assert c._cooldown["openrouter:paid/a"] - time.monotonic() > 500      # a long pause for credit problems, not the usual minute
+    pause = c._cooldown["openrouter:paid/a"] - time.monotonic()
+    assert 60 < pause <= 90                                              # long enough not to retry every message, short enough to recover soon after a top-up
+
+
+async def test_chat_comes_back_by_itself_after_credit_is_added():
+    state = {"credit": False}
+
+    def handler(req):
+        return ok() if state["credit"] else httpx.Response(402, json={"error": {"message": "Insufficient credits"}})
+
+    c = make(handler, openrouter_free_model="")
+    assert await c.complete(MSG) is None
+    state["credit"] = True
+    for key in c._cooldown:
+        c._cooldown[key] = time.monotonic() - 1                          # the pause has passed
+    got = await c.complete(MSG)
+    assert got and got.content == "hello" and c.explain_failure() == ""
 
 
 async def test_a_free_model_is_the_last_resort_when_the_paid_ones_are_refused():

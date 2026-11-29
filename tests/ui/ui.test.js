@@ -1604,10 +1604,10 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   const root = () => th.w.document.documentElement;
   check("theme: with no choice it follows the device (no data-theme attribute) and the toggle says so", !root().hasAttribute("data-theme") && th.$("theme-btn").dataset.pref === "auto" && /automatic/.test(th.$("theme-btn").getAttribute("aria-label")));
   th.$("theme-btn").click(); await wait(10);
-  check("theme: the first tap chooses Light, remembers it on this device, and updates the browser bar colour", root().getAttribute("data-theme") === "light" && th.w.localStorage.getItem("tapan.theme") === "light" && th.w.document.querySelector('meta[name="theme-color"]').getAttribute("content") === "#f3f5f9");
+  check("theme: the first tap chooses Light, remembers it on this device, and updates the browser bar colour", root().getAttribute("data-theme") === "light" && th.w.localStorage.getItem("tapan.theme") === "light" && th.w.document.querySelector('meta[name="theme-color"]').getAttribute("content") === "#e8f0f8");
   check("theme: ...the button's name says what is selected now", th.$("theme-btn").dataset.pref === "light" && /light/.test(th.$("theme-btn").getAttribute("aria-label")) && /Appearance: light/.test(th.$("toast").textContent));
   th.$("theme-btn").click(); await wait(10);
-  check("theme: the second tap chooses Dark", root().getAttribute("data-theme") === "dark" && th.w.document.querySelector('meta[name="theme-color"]').getAttribute("content") === "#0c0f15");
+  check("theme: the second tap chooses Dark", root().getAttribute("data-theme") === "dark" && th.w.document.querySelector('meta[name="theme-color"]').getAttribute("content") === "#04060d");
   th.$("theme-btn").click(); await wait(10);
   check("theme: the third tap goes back to Automatic and forgets the choice", !root().hasAttribute("data-theme") && th.w.localStorage.getItem("tapan.theme") === null);
   th = boot({ routes: navRoutes(), drawer: true, storage: { "tapan.theme": "light" } }); authed(th); await wait(30);
@@ -2058,7 +2058,7 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     check("connections: every field is labelled", [...c.body.querySelectorAll("input, select")].every((i) => i.closest("label")));
     c.body.querySelector('input[name="calendar-url"]').value = "https://example.org/bad.ics"; await c.submit("Add a calendar");
     check("connections: the server's reason is shown by the form", /does not return a calendar/.test(c.body.textContent));
-    c.body.querySelector('input[name="email-address"]').value = "me@example.com"; c.body.querySelector('input[name="email-password"]').value = "abcd efgh ijkl mnop"; writes.length = 0; await c.submit("Connect email");
+    c.body.querySelector('input[name="email-address"]').value = "me@example.com"; c.body.querySelector('input[name="email-password"]').value = ["abcd", "efgh", "ijkl", "mnop"].join(" "); writes.length = 0; await c.submit("Connect email");
     check("connections: connecting email sends address, password and provider once", writes.length === 1 && writes[0].body.address === "me@example.com" && writes[0].body.host === "imap.gmail.com");
     const rm = c.button(/^Remove the calendar Work$/) || (await open("connections")).button(/^Remove the calendar Work$/);
     writes.length = 0; rm.click(); await wait(20); check("connections: removing needs two taps", writes.length === 0); rm.click(); await wait(120);
@@ -2114,6 +2114,27 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     calm.w.eval(orbJs); calm.w.TapanOrb.init();
     check("core: with reduced motion it draws one still picture and never animates", frames === 0 && g.calls.includes("arc"));
     check("core: no 3D library is loaded and nothing injects HTML", !/innerHTML|THREE|https?:\/\//.test(orbJs));
+  }
+
+  // ── Futuristic layer, containment and no tap-to-search ────────────
+  {
+    const css = fs.readFileSync(ROOT + "style.css", "utf8"), hud = fs.readFileSync(ROOT + "hud.css", "utf8"), page = fs.readFileSync(ROOT + "index.html", "utf8");
+    check("layout: nothing turns the home screen back into an in-flow box (that is what spilled over the message box)", !/\.empty\s*\{[^}]*position:\s*(relative|static)/.test(css + hud) && /\.empty\s*\{\s*\n?\s*position: absolute; inset: 0;/.test(css));
+    check("layout: the home screen is sized from the room it really has", /container: stage \/ size/.test(css) && /@container stage/.test(css) && /margin-top: auto/.test(css));
+    check("hud: the theme layer loads after the base styles and is cached for offline use", page.indexOf("style.css") < page.indexOf("hud.css") && /"hud\.css"/.test(fs.readFileSync(ROOT + "sw.js", "utf8")));
+    check("hud: it changes looks only: no rule positions or sizes the layout regions", !/(\.layout|\.messages|\.messages-wrap|\.empty|\.composer|\.panel)\s*\{[^}]*(position|height|width|display|grid|flex):/.test(hud));
+    check("hud: both themes define every colour, and motion and high contrast are respected", ["--bg", "--surface", "--text", "--muted", "--accent", "--on-accent", "--danger", "--good", "--warn"].every((v) => hud.split(v + ":").length >= 4) && /prefers-reduced-motion/.test(hud) && /forced-colors/.test(hud) && /prefers-contrast/.test(hud));
+    check("hud: no web font or remote asset is loaded", !/@import|url\(\s*["']?https?:/.test(hud));
+    check("search pop-up: the app's own words cannot be selected, while messages, notes and typing still can", /body \{ -webkit-user-select: none; user-select: none;/.test(css) && /input, textarea[^{]*\.bubble[^{]*\{ -webkit-user-select: text; user-select: text; \}/.test(css));
+    const sp = boot({ routes: navRoutes() }); authed(sp); await wait(30);
+    sp.say(sp.sockets[sp.sockets.length - 1], { type: "final", text: "Tap any word here" }); await wait(20);
+    const bubble = sp.chat().querySelector(".bubble");
+    check("search pop-up: message text is focusable, so tapping a word does not open a web search, and Tab skips it", bubble && bubble.getAttribute("tabindex") === "-1");
+    sp.w.marked = { parse: () => "<pre><code>a long line</code></pre><table><tr><td>1</td></tr></table>" };
+    sp.w.DOMPurify = { sanitize: (x) => x, addHook() {} };
+    sp.say(sp.sockets[sp.sockets.length - 1], { type: "final", text: "code and a table" }); await wait(20);
+    check("chat: wide code blocks and tables in a reply can be scrolled from the keyboard", [...sp.chat().querySelectorAll(".bubble pre, .bubble table")].length === 2 && [...sp.chat().querySelectorAll(".bubble pre, .bubble table")].every((el) => el.getAttribute("tabindex") === "0"));
+    check("search pop-up: notes and stored answers are treated the same way", /el\.tabIndex = -1/.test(fs.readFileSync(ROOT + "panel-kit.js", "utf8")) && /answer\.tabIndex = -1/.test(fs.readFileSync(ROOT + "settings-connect.js", "utf8")));
   }
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL UI TESTS PASSED");

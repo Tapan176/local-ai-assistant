@@ -189,6 +189,7 @@
             return f;
         }
 
+        const readable = (el) => { el.tabIndex = -1; return el; };      // selectable text that a tap does not turn into a web search
         function card(n, index) {
             if (S.form === `edit-note:${n.id}`) return form(n);
             const c = h('article', `card wk-note k-${n.kind}${n.pinned ? ' pinned' : ''}`);
@@ -200,9 +201,9 @@
             c.appendChild(head);
             if (cfg.numbered) {
                 const [first, ...rest] = n.body.split('\n');
-                c.appendChild(h('p', 'wk-note-rule', first));
-                if (rest.join('\n').trim()) c.appendChild(h('p', 'wk-note-body muted', rest.join('\n').trim()));
-            } else c.appendChild(h('p', 'wk-note-body', n.body));
+                c.appendChild(readable(h('p', 'wk-note-rule', first)));
+                if (rest.join('\n').trim()) c.appendChild(readable(h('p', 'wk-note-body muted', rest.join('\n').trim())));
+            } else c.appendChild(readable(h('p', 'wk-note-body', n.body)));
             if (n.tags.length) { const tags = h('p', 'wk-tags'); n.tags.forEach((t) => tags.appendChild(h('span', 'mn-chip', `#${t}`))); c.appendChild(tags); }
             c.appendChild(h('p', 'mn-emi-s', niceDate(n.created_at)));
             const acts = h('div', 'set-actions');

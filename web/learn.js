@@ -230,7 +230,7 @@
         grid.append(
             stat('Skills', String(o.skills), `${o.growing} growing`),
             stat('Streak', plural(o.streak_days, 'day'), o.streak_days ? 'keep it going' : 'log practice to start'),
-            stat('This week', `${o.minutes_week} min`, `${Math.round(o.minutes_total / 60)} h in total`),
+            stat('This week', `${o.minutes_week} min`, o.minutes_total < 60 ? `${o.minutes_total} min in total` : `${Math.round(o.minutes_total / 6) / 10} h in total`),
             stat('Plan steps', `${o.steps_done}/${o.steps_total}`, 'completed'),
         );
         root.appendChild(grid);

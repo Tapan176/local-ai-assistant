@@ -5,7 +5,7 @@
     const KEY = 'tapan.theme';
     const root = document.documentElement;
     const query = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
-    const COLORS = { light: '#f3f5f9', dark: '#0c0f15' };          // the browser UI / status bar colour for each theme
+    const COLORS = { light: '#e8f0f8', dark: '#04060d' };          // the browser UI / status bar colour for each theme
 
     function saved() {
         try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' ? v : 'auto'; } catch (e) { return 'auto'; }

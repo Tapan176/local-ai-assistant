@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#0c0f15",
-  "theme_color": "#0c0f15",
+  "background_color": "#04060d",
+  "theme_color": "#04060d",
   "categories": ["productivity", "utilities"],
   "prefer_related_applications": false,
   "icons": [
@@ -21,8 +21,8 @@
     { "src": "icon.svg?v=2", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "screenshots": [
-    { "src": "icons/shot-narrow.png?v=2", "sizes": "540x960", "type": "image/png", "form_factor": "narrow", "label": "Chat, with shortcuts for the day" },
-    { "src": "icons/shot-wide.png?v=2", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "Chat and today's reminders side by side" }
+    { "src": "icons/shot-narrow.png?v=3", "sizes": "540x960", "type": "image/png", "form_factor": "narrow", "label": "Chat, with shortcuts for the day" },
+    { "src": "icons/shot-wide.png?v=3", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "Chat and today's reminders side by side" }
   ],
   "shortcuts": [
     {

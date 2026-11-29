@@ -123,7 +123,8 @@
                 c.append(head, el('p', 'wk-note-body muted', r.prompt));
                 if (r.last_result) {
                     const last = el('details'); last.appendChild(el('summary', null, `Last answer${r.last_run ? ` (${r.last_run})` : ''}`));
-                    last.appendChild(el('pre', 'digest-preview', r.last_result)); c.appendChild(last);
+                    const answer = el('pre', 'digest-preview', r.last_result); answer.tabIndex = -1;
+                    last.appendChild(answer); c.appendChild(last);
                 }
                 const acts = el('div', 'set-actions');
                 const toggle = button(r.enabled ? 'Turn off' : 'Turn on', async () => {

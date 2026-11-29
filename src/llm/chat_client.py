@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 _COOLDOWN_SECONDS = 60.0
-# A provider that says "no credit" or "bad key" will keep saying it: do not try it on every message (each try costs the user seconds).
-_LONG_COOLDOWN = {401: 900.0, 402: 600.0, 403: 900.0}
+# A bad key stays bad until someone changes it, so back off longer. "No credit" is fixed by adding credit, and the refusal itself is
+# quick: pause only briefly, so chat comes back soon after the account is topped up.
+_LONG_COOLDOWN = {401: 300.0, 402: 90.0, 403: 300.0}
 DEFAULT_MAX_TOKENS = 2048          # replies and tool calls are short; without a limit OpenRouter reserves the model's maximum and answers 402 to a small balance
 _AFFORD_RE = re.compile(r"can only afford (\d+)", re.IGNORECASE)
 
