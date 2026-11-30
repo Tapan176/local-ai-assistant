@@ -13,6 +13,7 @@
         confirm: null, advice: null, adviceBusy: false, focusNext: null,
         excluded: new Set(),                                // groups left out of the overview totals (remembered on this device)
         pick: {},                                           // payment id -> Set of EMI ids ticked in the "mark several" panel
+        order: null,                                        // payment ids as first listed, so a card never moves under a finger
     };
     const ticking = new Set();                              // EMI ids whose paid/unpaid change is still being saved
     const EXTRA = [];                                       // views added by other scripts: { id, label, render(), load() }
@@ -107,7 +108,7 @@
         return ok;
     }
     async function go(view, focus) {
-        S.view = view; S.form = null; S.focusNext = focus || `nav:${view}`; paint();
+        S.view = view; S.form = null; S.order = null; S.focusNext = focus || `nav:${view}`; paint();
         const extra = EXTRA.find((v) => v.id === view);
         if (extra && extra.load) { try { await extra.load(); } catch (err) { S.error = await errorText(err); } paint(); }
     }
@@ -383,6 +384,15 @@
     }
 
     // ── payments ─────────────────────────────────────────────────
+    // Soonest first, finished last - but decided once per visit. Paying an EMI changes the date a payment sorts by, and a card that
+    // jumps while several are being ticked sends the next tap to another loan's checkbox.
+    function listOrder(payments) {
+        const pays = payments.slice();
+        if (S.order && pays.every((p) => S.order.includes(p.id))) return pays.sort((a, b) => S.order.indexOf(a.id) - S.order.indexOf(b.id));
+        pays.sort((a, b) => (a.finished - b.finished) || String(a.next_due || '9').localeCompare(String(b.next_due || '9')) || a.id - b.id);
+        S.order = pays.map((p) => p.id);
+        return pays;
+    }
     function paymentsView() {
         const frag = h('div', 'mn-view');
         const top = h('div', 'mn-bar-row');
@@ -394,7 +404,7 @@
         box.addEventListener('change', () => { host().store('tapan.money.deduct', box.checked ? '1' : '0'); });
         prefWrap.append(box, h('span', null, 'When I tick an EMI as paid, also reduce that payment\'s bank balance'));
         frag.appendChild(prefWrap);
-        const pays = S.data.payments.slice().sort((a, b) => (a.finished - b.finished) || String(a.next_due || '9').localeCompare(String(b.next_due || '9')) || a.id - b.id);
+        const pays = listOrder(S.data.payments);
         if (!pays.length && S.form !== 'add-payment') frag.appendChild(h('p', 'muted', 'No payments yet. Add one above.'));
         pays.forEach((p) => frag.appendChild(paymentCard(p)));
         return frag;
@@ -473,11 +483,23 @@
         return form;
     }
 
+    const overdueEmis = (p) => p.emis.filter((e) => e.status === 'overdue');
     function metaLine(p) {
         const kind = kindOf(p);
         if (kind === 'open') return p.finished ? 'Settled' : `${money(p.remaining_minor)} owed · no due date${p.paid_minor ? ` · ${money(p.paid_minor)} paid so far` : ''}`;
-        if (kind === 'due') return p.finished ? 'Paid' : `${money(p.emis[0] ? p.emis[0].amount_minor : 0)} due ${p.next_due ? niceDate(p.next_due) : ''}`;
-        return p.finished ? `Finished · ${p.emi_count} EMIs paid` : `${p.paid_count} of ${p.emi_count} paid · ${money(p.remaining_minor)} left${p.next_due ? ' · next ' + niceDate(p.next_due) : ''}`;
+        const late = overdueEmis(p).length > 0;
+        if (kind === 'due') return p.finished ? 'Paid' : `${money(p.emis[0] ? p.emis[0].amount_minor : 0)} ${late ? 'was due' : 'due'} ${p.next_due ? niceDate(p.next_due) : ''}`;
+        // "next" is only ever a date still ahead; anything already missed is said separately, by overdueLine
+        const ahead = p.emis.find((e) => e.status !== 'paid' && e.status !== 'overdue');
+        return p.finished ? `Finished · ${p.emi_count} EMIs paid` : `${p.paid_count} of ${p.emi_count} paid · ${money(p.remaining_minor)} left${ahead ? ' · next ' + niceDate(ahead.due_date) : ''}`;
+    }
+    function overdueLine(p) {
+        const late = overdueEmis(p);
+        if (!late.length) return '';
+        const days = -daysFromToday(late.reduce((first, e) => (e.due_date < first ? e.due_date : first), late[0].due_date));
+        const since = `${days} day${days === 1 ? '' : 's'}`;
+        if (kindOf(p) === 'due') return `Overdue by ${since}`;
+        return `${late.length} EMI${late.length === 1 ? '' : 's'} overdue · ${money(late.reduce((sum, e) => sum + e.amount_minor, 0))} · oldest by ${since}`;
     }
     function paymentCard(p) {
         const kind = kindOf(p);
@@ -496,6 +518,8 @@
         sum.dataset.fk = `pay:${p.id}`;
         const head = h('span', 'mn-pay-head');
         head.append(h('span', 'mn-pay-title', p.title), h('span', 'mn-pay-meta', metaLine(p)));
+        const lateText = overdueLine(p);
+        if (lateText) head.appendChild(h('span', 'mn-warn-text', lateText));
         const prog = h('progress', 'mn-progress');
         if (kind === 'open') { prog.max = Math.max(p.total_minor, 1); prog.value = Math.min(p.paid_minor, p.total_minor); prog.setAttribute('aria-label', `${money(p.paid_minor)} of ${money(p.total_minor)} paid`); }
         else { prog.max = Math.max(p.emi_count, 1); prog.value = p.paid_count; prog.setAttribute('aria-label', `${p.paid_count} of ${p.emi_count} EMIs paid`); }
@@ -813,7 +837,7 @@
 
     window.TapanMoney = {
         render(panel) {
-            root = panel;
+            root = panel; S.order = null;
             try { const saved = JSON.parse(host().store('tapan.money.exclude') || '[]'); S.excluded = new Set(Array.isArray(saved) ? saved.filter((x) => typeof x === 'string').slice(0, 30) : []); } catch (e) { S.excluded = new Set(); }
             paint(); load();
         },

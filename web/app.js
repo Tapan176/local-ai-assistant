@@ -154,7 +154,7 @@ function rejectToken() {
 // Background polling is not announced. Screen readers hear one short message when it starts and one if it is slow, not a ticking clock.
 const NET = { showWrite: 150, showRead: 700, counting: 3, slow: 8 };      // ms / s thresholds (tests shorten them)
 const netState = { active: [], showTimer: null, ticker: null, started: 0, spoke: false, slowSpoken: false };
-const QUIET_REQUESTS = /^\/api\/(notifications|briefing|client-report|push\/key)/;
+const QUIET_REQUESTS = /^\/api\/(notifications|briefing|client-report|push\/key|actions$)/;
 function netText() {
     const secs = Math.floor((Date.now() - netState.started) / 1000);
     const last = netState.active[netState.active.length - 1];
@@ -226,6 +226,7 @@ function connect() {
     if (state.socket) {
         try { state.socket.onclose = null; state.socket.close(); } catch (e) { /* already closed */ }
     }
+    if (state.busy) dropWork();                    // the answer was coming over the socket just replaced: do not wait for it
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     // The token goes in the first frame, never in the URL (URLs are written to server access logs).
     const url = `${proto}//${window.location.host}/ws/${encodeURIComponent(state.sessionId)}`;
@@ -255,7 +256,7 @@ function connect() {
     ws.onclose = (event) => {
         if (seq !== state.seq) return;
         clearTimeout(state.wakeTimer);
-        if (state.busy) { endWork(); state.pendingResync = true; toast('Connection dropped mid-answer. It will appear in History if I finished.', 4000); }
+        if (state.busy) dropWork();
         if (event.code === 4401) {                 // the server wants a token: stop retrying until the user supplies one
             if (sentToken) { state.token = ''; store('tapan.token', null); }
             showAuth(sentToken);
@@ -459,6 +460,12 @@ function beginWork() {
     refreshSend();
 }
 
+function dropWork() {
+    endWork();
+    state.pendingResync = true;
+    toast('Connection dropped mid-answer. It will appear in History if I finished.', 4000);
+}
+
 function endWork() {
     clearTimeout(state.busyTimer);
     state.busy = false;
@@ -494,6 +501,7 @@ function finalReply(data) {
     const legacy = data.debug && data.debug.mode === 'legacy';
     addMessage(data.text || '…', 'assistant', { tools: unique, note: legacy ? 'basic offline mode' : null });
     if (tools.length) refreshToday(true);
+    if (window.TapanActions) window.TapanActions.showInChat();
     if (setReminder) offerPush();
     maybeSpeak(data.text);
 }
@@ -569,7 +577,7 @@ function renderTray() {
     });
     dom.tray.replaceChildren(...items);
     dom.tray.classList.toggle('hidden', !items.length);
-    dom.attachBtn.setAttribute('aria-label', items.length ? `Attach another picture (${items.length} of ${PIC.max} attached)` : 'Attach a picture');
+    dom.attachBtn.setAttribute('aria-label', items.length ? `Attach another picture (${items.length} of ${PIC.max} attached)` : 'Attach a picture or document');
 }
 function removePicture(id) {
     const p = state.attach.find((x) => x.id === id);
@@ -579,11 +587,38 @@ function removePicture(id) {
     announce('Picture removed');
     dom.attachBtn.focus();
 }
+const DOCUMENT = /\.(pdf|docx|txt|md|markdown|csv)$/i;
+const MAX_DOCUMENT_BYTES = 8000000;
+function uploadDocument(file) {
+    if (file.size > MAX_DOCUMENT_BYTES) { const err = new Error('too large'); err.response = { json: async () => ({ detail: 'That file is larger than 8 MB.' }) }; return Promise.reject(err); }
+    return api(`/api/documents?name=${encodeURIComponent(file.name || 'document')}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+}
+async function saveDocuments(files) {
+    for (const file of files) {
+        toast(`Reading ${file.name}…`, 8000);
+        try {
+            const doc = await uploadDocument(file);
+            addMessage(`Saved **${doc.name}** to your documents (${doc.pages} page${doc.pages === 1 ? '' : 's'}). Ask me anything about it.`, 'assistant', { note: 'document' });
+            toast('Document saved', 2000);
+        } catch (e) {
+            let detail = '';
+            try { const j = e.response ? await e.response.json() : null; detail = (j && j.detail) || ''; } catch (x) { /* ignore */ }
+            toast(detail || `Could not save ${file.name}.`, 5000);
+        }
+    }
+}
+
 async function addPictures(files) {
-    const list = Array.from(files || []).filter(Boolean);
+    let list = Array.from(files || []).filter(Boolean);
     if (!list.length) return;
+    const documents = list.filter((f) => DOCUMENT.test(f.name || '') && !PIC.types.test(f.type || ''));
+    if (documents.length) {
+        list = list.filter((f) => !documents.includes(f));
+        await saveDocuments(documents);
+        if (!list.length) return;
+    }
     const okFiles = list.filter((f) => PIC.types.test(f.type || ''));
-    if (!okFiles.length) { toast('That is not a picture I can read. Use a JPEG, PNG, WebP or GIF.', 3500); return; }
+    if (!okFiles.length) { toast('I can read pictures (JPEG, PNG, WebP, GIF) and documents (PDF, Word, text).', 3500); return; }
     const room = PIC.max - state.attach.length;
     if (room <= 0) { toast(`You can attach up to ${PIC.max} pictures at a time.`, 3000); return; }
     const take = okFiles.slice(0, room);
@@ -604,6 +639,8 @@ function sendMessage(override, opts = {}) {
     const pics = override === undefined || override === null ? state.attach.slice() : [];
     if (!text && !pics.length) return false;
     if (state.busy) { toast('Still working on your last message…'); return false; }
+    // a phone that loses signal can leave the socket looking open for minutes: believe the browser, and keep the words in the box
+    if (state.conn === 'offline' || navigator.onLine === false) { toast('You are offline. Your message is still in the box.'); return false; }
     if (!state.socket || state.socket.readyState !== WebSocket.OPEN || state.conn === 'locked') {
         toast('Not connected yet — reconnecting…');
         return false;
@@ -685,20 +722,7 @@ function renderConversations(list) {
         open.appendChild(h('span', 'title', c.title));
         open.appendChild(h('span', 'sub', `${relDate(c.updated)} · ${c.turns} ${c.turns === 1 ? 'message' : 'messages'}`));
         item.appendChild(open);
-        const del = h('button', 'mini del');
-        del.type = 'button';
-        del.setAttribute('aria-label', `Delete conversation: ${c.title}`);
-        del.innerHTML = ICON.x;
-        let armed = null;
-        del.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!armed) {                                   // first tap arms, second confirms
-                del.className = 'mini confirm';
-                del.textContent = 'Delete?';
-                armed = setTimeout(() => { armed = null; del.className = 'mini del'; del.innerHTML = ICON.x; }, 3000);
-                return;
-            }
-            clearTimeout(armed);
+        const del = twoTapDelete(`Delete conversation: ${c.title}`, 'Delete?', async () => {
             try {
                 await api(`/api/conversations/${encodeURIComponent(c.session_id)}`, { method: 'DELETE' });
                 if (c.session_id === state.sessionId) newChat();
@@ -732,6 +756,29 @@ function newChat() {
 // ── Today panel ───────────────────────────────────────────────────
 function emptyNote(text) { return h('p', 'muted', text); }
 
+// A small × that cannot destroy anything by a stray tap: the first tap asks, the second (within 3 seconds) does it.
+function twoTapDelete(label, question, action) {
+    const del = h('button', 'mini del');
+    del.type = 'button';
+    del.setAttribute('aria-label', label);
+    del.innerHTML = ICON.x;
+    let armed = null;
+    del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!armed) {
+            del.className = 'mini confirm';
+            del.textContent = question;
+            del.setAttribute('aria-label', `Tap again to confirm. ${label}`);
+            armed = setTimeout(() => { armed = null; del.className = 'mini del'; del.innerHTML = ICON.x; del.setAttribute('aria-label', label); }, 3000);
+            return;
+        }
+        clearTimeout(armed);
+        armed = null;
+        action();
+    });
+    return del;
+}
+
 function reminderRow(r, overdue) {
     const row = h('div', `row${overdue ? ' overdue' : ''}`);
     const main = h('div', 'main');
@@ -739,15 +786,10 @@ function reminderRow(r, overdue) {
     const when = overdue ? `Overdue · ${whenLabel(parseTs(r.due_at))}` : whenLabel(parseTs(r.due_at));
     main.appendChild(h('div', 'sub', r.repeats ? `${when} · repeats ${r.repeats}` : when));
     row.appendChild(main);
-    const del = h('button', 'mini del');
-    del.type = 'button';
-    del.setAttribute('aria-label', r.repeats ? `Stop repeating reminder: ${r.title} (ends the whole series)` : `Cancel reminder: ${r.title}`);
-    del.innerHTML = ICON.x;
-    del.addEventListener('click', async () => {
+    row.appendChild(twoTapDelete(r.repeats ? `Stop repeating reminder: ${r.title} (ends the whole series)` : `Cancel reminder: ${r.title}`, r.repeats ? 'Stop all?' : 'Cancel?', async () => {
         row.remove();
         try { await api(`/api/reminders/${r.id}`, { method: 'DELETE' }); } catch (e) { toast('Could not cancel that reminder'); refreshToday(true); }
-    });
-    row.appendChild(del);
+    }));
     return row;
 }
 
@@ -818,6 +860,7 @@ function renderToday(d) {
         : null;
     panel.replaceChildren();
     if (push.status !== 'on') appendPushCard(panel);        // not set up yet: this is the first thing to see
+    if (window.TapanActions) { const waiting = h('div', 'act-today'); panel.appendChild(waiting); window.TapanActions.mount(waiting); }
     const weatherCard = buildWeatherCard(d);
     if (weatherCard) panel.appendChild(weatherCard);
     let sections = 0;                                         // real content sections (the push / weather cards do not count)
@@ -945,12 +988,17 @@ function openMoreSheet() {
     updateMoreSheet();
     dom.moreSheet.classList.remove('hidden');
     setInert(dom.app, true);
+    if (drawerMode()) pushBackStop();          // Android Back closes the menu instead of leaving the app
     dom.moreHistory.focus();
 }
-function closeMoreSheet(restoreFocus = true) {
+// One history entry stands for "something is open over the chat" (a page, the More menu), so Back closes that first.
+function pushBackStop() { if (!state.drawerPushed) { history.pushState({ tapanPanel: true }, ''); state.drawerPushed = true; } }
+// keepEntry: a page is about to open from the menu and takes the menu's history entry over.
+function closeMoreSheet(restoreFocus = true, keepEntry = false, fromPop = false) {
     if (dom.moreSheet.classList.contains('hidden')) return;
     dom.moreSheet.classList.add('hidden');
     setInert(dom.app, state.authNeeded);
+    if (!keepEntry && !fromPop && state.drawerPushed && dom.app.dataset.panel !== 'open') { state.drawerPushed = false; history.back(); }
     if (restoreFocus && state.sheetOpener && state.sheetOpener.isConnected) state.sheetOpener.focus();
 }
 const THEME_WORDS = { auto: 'automatic, follows your device', light: 'light', dark: 'dark' };
@@ -969,7 +1017,7 @@ function openPanel(tab) {
     dom.historyBtn.setAttribute('aria-expanded', String(tab === 'history'));
     syncDrawerA11y();
     if (drawerMode()) {
-        if (!state.drawerPushed) { history.pushState({ tapanPanel: true }, ''); state.drawerPushed = true; }   // Android Back closes it
+        pushBackStop();                                                  // Android Back closes it
         (dom.panelTitle || dom.sideClose).focus();           // screen readers land on the page title; the bottom bar is one Tab away
     }
 }
@@ -1015,6 +1063,7 @@ async function pollNotifications() {
                 try { new Notification('TAPAN_AI', { body: n.body }); } catch (e) { /* Android Chrome only allows this via a service worker */ }
             }
         }
+        if (notifications.length && window.TapanActions) window.TapanActions.showInChat();
         if (spoken.length) {
             refreshToday(true);
             // Speak once: several reminders firing together would otherwise cancel each other mid-sentence.
@@ -1743,7 +1792,7 @@ function bindEvents() {
     dom.attachBtn.addEventListener('click', () => dom.fileInput.click());
     dom.fileInput.addEventListener('change', () => { const files = Array.from(dom.fileInput.files || []); dom.fileInput.value = ''; addPictures(files); });
     dom.userInput.addEventListener('paste', (e) => {
-        const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
+        const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));      // pasted pictures only: text stays text
         if (files.length) { e.preventDefault(); addPictures(files); }
     });
     ['dragenter', 'dragover'].forEach((type) => dom.chatMain.addEventListener(type, (e) => {
@@ -1782,9 +1831,9 @@ function bindEvents() {
     if (dom.bnav) dom.bnav.addEventListener('click', (e) => { const b = e.target.closest('.bnav-btn'); if (b) goDest(b.dataset.dest); });
     dom.moreClose.addEventListener('click', () => closeMoreSheet());
     dom.moreSheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMoreSheet(); else trapTab(dom.moreSheet, e); });
-    dom.moreHistory.addEventListener('click', () => { closeMoreSheet(false); openPanel('history'); });
-    dom.moreSettings.addEventListener('click', () => { closeMoreSheet(false); openPanel('settings'); });
-    dom.moreSkills.addEventListener('click', () => { closeMoreSheet(false); openPanel('skills'); });
+    dom.moreHistory.addEventListener('click', () => { closeMoreSheet(false, true); openPanel('history'); });
+    dom.moreSettings.addEventListener('click', () => { closeMoreSheet(false, true); openPanel('settings'); });
+    dom.moreSkills.addEventListener('click', () => { closeMoreSheet(false, true); openPanel('skills'); });
     dom.moreInstall.addEventListener('click', () => { closeMoreSheet(false); startInstall(); });
     dom.moreLock.addEventListener('click', () => { closeMoreSheet(false); dom.lockBtn.click(); });
     dom.moreSheet.querySelectorAll('.seg3 button').forEach((b) => b.addEventListener('click', () => { if (window.TapanTheme) window.TapanTheme.set(b.dataset.pref); updateMoreSheet(); }));
@@ -1794,7 +1843,15 @@ function bindEvents() {
     syncBottomNav();
 
     // drawer: keyboard focus stays inside while open, Android Back closes it, layout changes re-sync the semantics
-    window.addEventListener('popstate', () => { if (dom.app.dataset.panel === 'open') closePanel(true); });
+    window.addEventListener('popstate', () => {
+        state.drawerPushed = false;
+        if (!dom.moreSheet.classList.contains('hidden')) {                // the menu is on top: close only that
+            closeMoreSheet(true, false, true);
+            if (dom.app.dataset.panel === 'open') pushBackStop();         // the page under it still wants its own Back
+            return;
+        }
+        if (dom.app.dataset.panel === 'open') closePanel(true);
+    });
     if (drawerQuery.addEventListener) drawerQuery.addEventListener('change', syncDrawerA11y);
 
     // tab list: arrow keys move between tabs (WAI-ARIA tabs pattern)
@@ -1835,6 +1892,9 @@ function bindEvents() {
         state.seq += 1;                               // retire the current socket
         if (state.socket) { try { state.socket.close(); } catch (e) { /* ignore */ } }
         showAuth(false);
+        clearChat();
+        // start again from nothing: conversations, money and every open page leave this screen and this tab's memory
+        (window.TapanHost && window.TapanHost.reload ? window.TapanHost.reload : () => window.location.reload())();
     });
 
     document.addEventListener('keydown', (e) => {
@@ -1904,13 +1964,23 @@ function init() {
 }
 
 window.TapanApp = { state, dom, push, sendMessage };
+// a ready-made card (an approval) placed in the conversation
+function addCard(node) {
+    const row = h('div', 'message assistant card-row');
+    const body = h('div', 'msg-body'); body.appendChild(node); row.appendChild(body);
+    dom.chat.appendChild(row);
+    dom.empty.classList.add('hidden');
+    if (nearBottom()) scrollToBottom();
+    else { state.unread += 1; dom.jumpLabel.textContent = 'Something needs your OK'; dom.jump.classList.remove('hidden'); }
+}
+
 function askChat(text) {
     if (drawerMode()) closePanel();
     if (!sendMessage(text)) { dom.userInput.value = text; autoGrow(); refreshSend(); toast('I will answer once connected. Your question is in the message box.', 3500); }
     else if (!drawerMode()) announce('Sent to the chat');
 }
 
-window.TapanHost = { reload: () => window.location.reload(), askChat, api, netTiming: NET, imageTools, addPictures, busyStart: (label) => { const op = { label, delay: NET.showWrite }; netStart(op); return op; }, busyEnd: (op) => netStop(op), toast, announce, h, store, state, push, deviceId, webVersion: WEB_VERSION, isStandalone, copyText, checkForUpdate, sendClientReport, closePanel: () => closePanel() };   // read-only handle for tests and debugging in the console
+window.TapanHost = { reload: () => window.location.reload(), askChat, addCard, uploadDocument, announce, refreshToday: () => refreshToday(true), api, netTiming: NET, imageTools, addPictures, busyStart: (label) => { const op = { label, delay: NET.showWrite }; netStart(op); return op; }, busyEnd: (op) => netStop(op), toast, announce, h, store, state, push, deviceId, webVersion: WEB_VERSION, isStandalone, copyText, checkForUpdate, sendClientReport, closePanel: () => closePanel() };   // read-only handle for tests and debugging in the console
 
 if (!window.__TAPAN_NO_AUTOINIT) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

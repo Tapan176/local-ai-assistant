@@ -27,6 +27,8 @@
     <script defer src="settings-integrations.js"></script>
     <script defer src="settings-memory.js"></script>
     <script defer src="settings-connect.js"></script>
+    <script defer src="settings-more.js"></script>
+    <script defer src="actions.js"></script>
     <script defer src="money.js"></script>
     <script defer src="money-spend.js"></script>
     <script defer src="panel-kit.js"></script>
@@ -146,9 +148,9 @@
                 <form id="composer" class="composer" autocomplete="off">
                     <p id="hey-chip" class="hey-chip hidden" data-state="paused"><span class="hey-dot" aria-hidden="true"></span><span id="hey-label">Say “Hey Tapan”</span><span id="hey-heard" class="hey-heard"></span></p>
                     <ul id="attach-tray" class="attach-tray hidden" aria-label="Attached pictures"></ul>
-                    <input id="file-input" type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true">
+                    <input id="file-input" type="file" accept="image/*,.pdf,.docx,.txt,.md,.csv" multiple class="sr-only" tabindex="-1" aria-hidden="true">
                     <div class="composer-row">
-                        <button id="attach-btn" type="button" class="icon-btn" aria-label="Attach a picture" title="Attach a picture">
+                        <button id="attach-btn" type="button" class="icon-btn" aria-label="Attach a picture or document" title="Attach a picture or document">
                             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" /></svg>
                         </button>
                         <button id="voice-toggle" type="button" class="icon-btn" aria-label="Speak a message" aria-pressed="false" title="Speak a message">

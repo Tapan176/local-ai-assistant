@@ -96,7 +96,8 @@
             if (d.remind === 'due' && !d.due_time) { host().toast('Pick a time for that reminder, or choose another one.', 3500); return; }
             const body = { title: d.title, project: d.project, priority: d.priority, details: d.details,
                 due: d.due_date ? (d.due_time ? `${d.due_date}T${d.due_time}` : d.due_date) : null, remind: d.due_date ? d.remind : '' };
-            act(t ? `/api/work/tasks/${t.id}` : '/api/work/tasks', t ? 'PATCH' : 'POST', body, t ? 'Task saved' : 'Task added', () => { delete S.drafts[key]; S.form = null; });
+            const saved = (task) => `${t ? 'Task saved' : 'Task added'}${task && task.remind && task.reminder_on === false && task.status === 'open' ? '. That reminder time has already passed, so no reminder is set.' : ''}`;
+            act(t ? `/api/work/tasks/${t.id}` : '/api/work/tasks', t ? 'PATCH' : 'POST', body, saved, () => { delete S.drafts[key]; S.form = null; });
         });
         return form;
     }
@@ -117,7 +118,7 @@
         if (t.priority !== 'normal') { const chip = h('span', `mn-chip prio-${t.priority}`, t.priority === 'high' ? 'High' : 'Low'); title.append(' ', chip); }
         if (t.project) { const chip = h('span', 'mn-chip', t.project); title.append(' ', chip); }
         const meta = [t.status === 'done' && t.completed_at ? 'Done' : dueText(t)];
-        if (t.remind && t.status === 'open') meta.push('reminder on');
+        if (t.remind && t.status === 'open') meta.push(t.reminder_on === false ? 'reminder time has passed' : 'reminder on');
         text.append(title, h('span', 'mn-emi-s', meta.join(' · ')));
         if (t.details) text.appendChild(h('span', 'mn-emi-s wk-details', t.details));
         label.append(box, text, h('span', 'sr-only', ` ${t.status === 'done' ? 'done. Untick to reopen' : 'open. Tick to mark done'}`));

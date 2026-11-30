@@ -13,6 +13,10 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_services  # noqa: E402
 
 STATE = {"mode": "ok"}
 LOG: list[dict] = []
@@ -46,6 +50,18 @@ def reply(body: dict) -> dict:
     if last.get("role") == "tool":
         return say("Done. " + _text(last.get("content"))[:300])
     low = user.lower()
+    tomorrow = (datetime.now(IST) + timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
+    if "dentist" in low:
+        return call("propose_calendar_event", {"title": "Dentist", "start": tomorrow.isoformat(), "location": "Clinic"})
+    if "draft an email" in low:
+        return call("propose_email_draft", {"to": "asha@example.com", "subject": "Friday plan", "body": "See you on Friday at five."})
+    if "create an issue" in low:
+        return call("mcp__tracker__create_issue", {"title": "E2E bug"})
+    if "look up issue" in low:
+        return call("mcp__tracker__get_issue", {"number": 5})
+    if "room rent" in low:
+        m = re.search(r"Room rent limit is (Rs [0-9,]+)", system)
+        return say(f"Your policy says the room rent limit is {m.group(1)} per day (health-policy.pdf)." if m else "I have no document data.")
     if "saved routine" in low:
         return say("Routine report: nothing urgent today.")
     if "[the user attached" in low:
@@ -76,10 +92,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        self._send(200, {"mode": STATE["mode"], "requests": LOG[-60:]})
+        if self.path.startswith("/calendar.ics"):
+            data = fake_services.calendar_ics().encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/calendar")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
+        self._send(200, {"mode": STATE["mode"], "requests": LOG[-80:], "drafts": fake_services.DRAFTS, "mcp_calls": fake_services.MCP_CALLS})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path == "/mcp":
+            status, answer = fake_services.mcp(body)
+            if answer is None:
+                self.send_response(status)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            return self._send(status, answer)
         if self.path == "/control":
             STATE.update(body)
             return self._send(200, STATE)

@@ -14,14 +14,17 @@ import email
 import imaplib
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
-from email.message import Message
+from email.message import EmailMessage, Message
+from email.utils import formatdate, make_msgid
 from html import unescape
 from typing import Any, Callable
 
 from src.agent import graph
 from src.agent.expenses import ExpenseError
+from src.integrations import testhosts
 
 KEY = "email_account"
 HOSTS = {"imap.gmail.com": "Gmail", "outlook.office365.com": "Outlook", "imap.mail.yahoo.com": "Yahoo"}
@@ -32,8 +35,15 @@ TIMEOUT = 20
 _ADDRESS = re.compile(r"^[^@\s\"]{1,64}@[^@\s\"]{1,190}\.[A-Za-z]{2,24}$")
 
 
-def _connect(host: str) -> imaplib.IMAP4_SSL:
+def _connect(host: str) -> imaplib.IMAP4:
+    if testhosts.is_test_host(host):                                  # a stand-in server for tests; never allowed in production
+        name, port = host.rsplit(":", 1)
+        return imaplib.IMAP4(name, int(port), timeout=TIMEOUT)
     return imaplib.IMAP4_SSL(host, 993, timeout=TIMEOUT)
+
+
+def _known(host: str) -> bool:
+    return host in HOSTS or testhosts.is_test_host(host)
 
 
 async def account(store: Any) -> dict[str, str] | None:
@@ -42,12 +52,12 @@ async def account(store: Any) -> dict[str, str] | None:
         data = json.loads(row["value"]) if row else None
     except ValueError:
         return None
-    return data if isinstance(data, dict) and data.get("password") and data.get("host") in HOSTS else None
+    return data if isinstance(data, dict) and data.get("password") and _known(str(data.get("host"))) else None
 
 
 async def status(store: Any) -> dict[str, Any]:
     acc = await account(store)
-    return {"connected": bool(acc), "address": acc["address"] if acc else "", "provider": HOSTS[acc["host"]] if acc else "", "providers": HOSTS}
+    return {"connected": bool(acc), "address": acc["address"] if acc else "", "provider": HOSTS.get(acc["host"], "Test server") if acc else "", "providers": HOSTS}
 
 
 def _login(host: str, address: str, password: str, connect: Callable[[str], Any]) -> Any:
@@ -74,7 +84,7 @@ async def connect_account(store: Any, address: Any, password: Any, host: Any = "
     addr = str(address or "").strip()
     secret = re.sub(r"\s+", "", str(password or ""))
     server = str(host or "imap.gmail.com").strip().lower()
-    if server not in HOSTS:
+    if not _known(server):
         raise ExpenseError("Choose one of the supported providers: " + ", ".join(HOSTS.values()) + ".")
     if not _ADDRESS.match(addr):
         raise ExpenseError("That does not look like an email address.")
@@ -169,3 +179,59 @@ async def read_messages(store: Any, unread_only: Any = True, days: Any = 3, quer
     except (OSError, imaplib.IMAP4.error):
         raise ExpenseError("Reading the mailbox failed. Try again in a moment.") from None
     return {"connected": True, "unread_only": unread, "days": span, "messages": found}
+
+
+# ── drafts (the only thing ever written to a mailbox; there is no way to send) ─
+_LIST_LINE = re.compile(rb'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$')
+
+
+def _drafts_folder(box: Any) -> str:
+    kind, lines = box.list()
+    if kind != "OK":
+        raise ExpenseError("The mailbox did not list its folders.")
+    names: list[str] = []
+    for line in lines or []:
+        match = _LIST_LINE.match(line if isinstance(line, bytes) else str(line).encode())
+        if not match:
+            continue
+        name = match.group("name").strip().strip(b'"').decode("utf-8", "replace")
+        if b"\\drafts" in match.group("flags").lower():
+            return name
+        names.append(name)
+    for wanted in ("[Gmail]/Drafts", "Drafts", "Draft", "INBOX.Drafts"):
+        if wanted in names:
+            return wanted
+    raise ExpenseError("I could not find a Drafts folder in that mailbox.")
+
+
+async def save_draft(store: Any, to: list[str], subject: str, body: str, settings: Any = None, connect: Callable[[str], Any] | None = None) -> str:
+    """Put a message in the Drafts folder. Returns the folder's name. Nothing is sent."""
+    acc = await account(store)
+    if acc is None:
+        raise ExpenseError("No email is connected. Add it in Settings, Connections.")
+
+    def work() -> str:
+        box = _login(acc["host"], acc["address"], acc["password"], connect or _connect)
+        try:
+            folder = _drafts_folder(box)
+            message = EmailMessage()
+            message["From"] = acc["address"]
+            message["To"] = ", ".join(to)
+            message["Subject"] = subject
+            message["Date"] = formatdate(localtime=True)
+            message["Message-ID"] = make_msgid(domain="assistant.local")
+            message.set_content(body)
+            quoted = '"' + folder.replace("\\", "\\\\").replace('"', '\\"') + '"'
+            kind, _ = box.append(quoted, "(\\Draft)", imaplib.Time2Internaldate(time.time()), message.as_bytes())
+            if kind != "OK":
+                raise ExpenseError("The mailbox refused to save the draft.")
+            return folder
+        finally:
+            _close(box)
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(work), timeout=28)
+    except asyncio.TimeoutError:
+        raise ExpenseError("The mail server is too slow right now.") from None
+    except (OSError, imaplib.IMAP4.error):
+        raise ExpenseError("Saving the draft failed. Try again in a moment.") from None

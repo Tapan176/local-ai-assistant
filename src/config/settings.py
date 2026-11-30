@@ -83,6 +83,15 @@ class Settings(BaseModel):
     openrouter_timeout: int = Field(default=60, description="OpenRouter timeout in seconds")
     vision_model: str = Field(default="google/gemini-2.5-flash-lite", description="Model that reads pictures sent in chat (cheap, good at receipts and documents); the primary model is the fallback")
     vision_daily_limit: int = Field(default=60, ge=0, le=5000, description="Picture requests allowed per day (0 switches pictures off)")
+    connector_test_hosts: str = Field(default="", description="host:port stand-in servers the mail, calendar and plug-in connectors may use in tests; ignored in production")
+
+    # ── NVIDIA NIM (hosted, OpenAI-compatible) ──────────────────────────
+    nvidia_api_key: str = Field(default="", description="NVIDIA NIM API key from build.nvidia.com (starts with nvapi-)")
+    nvidia_url: str = Field(default="https://integrate.api.nvidia.com/v1", description="NVIDIA NIM base URL (the /v1 root)")
+    nvidia_model: str = Field(default="z-ai/glm-5.3-flash,nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3-ultra-550b-a55b",
+                              description="NIM chat models, comma-separated, tried in order")
+    nvidia_vision_model: str = Field(default="nvidia/nemotron-3.5-super-vl-120b-a12b,google/gemma-3-12b-it", description="NIM models that read pictures, tried in order")
+    nvidia_timeout: int = Field(default=35, description="Seconds per NIM model before the next one is tried")
 
     # ── Supermemory (Unified Memory) ────────────────────────────────────
     supermemory_api_key: str = Field(
@@ -204,7 +213,13 @@ class Settings(BaseModel):
             "openrouter_timeout": int(os.getenv("TAPAN_OPENROUTER_TIMEOUT", "60")),
             "vision_model": os.getenv("TAPAN_VISION_MODEL", "google/gemini-2.5-flash-lite"),
             "vision_daily_limit": int(os.getenv("TAPAN_VISION_DAILY_LIMIT", "60")),
+            "connector_test_hosts": os.getenv("TAPAN_CONNECTOR_TEST_HOSTS", ""),
             "supermemory_api_key": os.getenv("TAPAN_SUPERMEMORY_API_KEY", ""),
+            "nvidia_api_key": os.getenv("NVIDIA_API_KEY", ""),
+            "nvidia_url": (os.getenv("NVIDIA_BASE_URL") or cls.model_fields["nvidia_url"].default).rstrip("/"),
+            "nvidia_model": os.getenv("NVIDIA_MODEL") or cls.model_fields["nvidia_model"].default,
+            "nvidia_vision_model": os.getenv("NVIDIA_VISION_MODEL") or cls.model_fields["nvidia_vision_model"].default,
+            "nvidia_timeout": int(os.getenv("NVIDIA_TIMEOUT", "35")),
             "omniroute_url": os.getenv("TAPAN_OMNIROUTE_URL", "http://localhost:20128/v1").rstrip("/"),
             "omniroute_api_key": os.getenv("OMNIROUTE_API_KEY", os.getenv("TAPAN_OMNIROUTE_API_KEY", "")),
             "omniroute_model": os.getenv("TAPAN_OMNIROUTE_MODEL", "auto"),

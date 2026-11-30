@@ -90,6 +90,7 @@ def _shape_task(row: dict[str, Any], settings: Settings) -> dict[str, Any]:
         "due_time": local_due.strftime("%H:%M") if local_due and _has_time(local_due) else None,
         "overdue": bool(open_ and due and due < now), "due_today": bool(open_ and local_due and local_due.date() == now.date()),
         "details": row.get("details") or "", "remind": row.get("remind") or "", "completed_at": row["completed_at"],
+        "reminder_on": bool(row.get("reminder_id")),   # False with a choice made means that time had already passed
     }
 
 

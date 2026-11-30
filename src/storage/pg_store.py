@@ -108,6 +108,17 @@ _TABLES = {
         status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, completed_at TEXT,
         project TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', reminder_id BIGINT,
         remind TEXT NOT NULL DEFAULT ''""",
+    "actions": """
+        id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+        source TEXT NOT NULL DEFAULT 'chat', outside INTEGER NOT NULL DEFAULT 0, dedupe_key TEXT UNIQUE, result_json TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, decided_at TEXT, expires_at TEXT NOT NULL""",
+    "nudge_log": """
+        id TEXT PRIMARY KEY, created_at TEXT NOT NULL""",
+    "doc_files": """
+        id BIGSERIAL PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, size BIGINT NOT NULL, pages INTEGER NOT NULL,
+        chars BIGINT NOT NULL, created_at TEXT NOT NULL""",
+    "doc_chunks": """
+        id BIGSERIAL PRIMARY KEY, file_id BIGINT NOT NULL, seq INTEGER NOT NULL, page INTEGER NOT NULL, text TEXT NOT NULL""",
     "routines": """
         id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, at_time TEXT NOT NULL, days TEXT NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1, last_run TEXT, last_result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL""",
@@ -164,6 +175,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_ex_spend_day ON ex_spend(spent_on)",
     "CREATE INDEX IF NOT EXISTS idx_notes_space ON notes(space, kind)",
     "CREATE INDEX IF NOT EXISTS idx_kg_edges_src ON kg_edges(src)",
+    "CREATE INDEX IF NOT EXISTS idx_doc_chunks_file ON doc_chunks(file_id, seq)",
+    "CREATE INDEX IF NOT EXISTS idx_actions_status ON actions(status, id)",
     "CREATE INDEX IF NOT EXISTS idx_lr_steps_skill ON lr_steps(skill_id, seq)",
     "CREATE INDEX IF NOT EXISTS idx_lr_practice_skill ON lr_practice(skill_id, practiced_on)",
     "CREATE INDEX IF NOT EXISTS idx_kg_edges_dst ON kg_edges(dst)",

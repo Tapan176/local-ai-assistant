@@ -17,7 +17,7 @@ MAX_CHARS_PER_RESULT = 3500
 
 READ_ONLY = frozenset({
     "daily_briefing", "expense_summary", "spending_summary", "list_tasks", "list_reminders", "get_weather", "search_notebook",
-    "list_skills", "learning_overview", "calendar_events", "check_email",
+    "list_skills", "learning_overview", "calendar_events", "check_email", "search_documents", "list_pending_actions",
 })
 
 
@@ -39,6 +39,7 @@ ROUTES: tuple[Route, ...] = (
     _route("spending_summary", r"\b(spend(?:ing)?|spent|expenses?|budget|subscriptions?)\b"),
     _route("calendar_events", r"\b(calendar|meetings?|events?|appointments?|am i free|free (?:today|tomorrow))\b"),
     _route("check_email", r"\b(e-?mails?|inbox|gmail|mails?)\b"),
+    _route("search_documents", r"\b(documents?|pdf|polic(?:y|ies)|insurance|premium|agreement|contract|warranty|certificate|uploaded|my files?)\b"),
     _route("list_tasks", r"\b(tasks?|to[- ]?dos?|pending work|work items?)\b"),
     _route("list_reminders", r"\b(reminders?|what'?s scheduled|upcoming)\b"),
     _route("learning_overview", r"\b(skills?|learning plan|roadmap|study|practi[cs]e|what should i learn)\b"),
@@ -69,6 +70,8 @@ def plan(user_text: str, available: set[str]) -> list[tuple[str, dict[str, Any]]
             place = next((m for m in _PLACE.findall(text) if m.split()[0] not in _NOT_PLACES), None)
             if place:
                 args["location"] = place
+        if route.skill == "search_documents":
+            args["query"] = text.strip()[:300]
         calls.append((route.skill, args))
     return calls
 

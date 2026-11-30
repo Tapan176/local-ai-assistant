@@ -359,7 +359,7 @@ kbd { font: inherit; font-size: 0.68rem; padding: 0 5px; border: 1px solid var(-
 .conv .title, .conv .sub { display: block; }
 .conv .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.92rem; }
 .conv .sub { color: var(--muted); font-size: 0.8rem; }
-.conv .mini.confirm { width: auto; padding: 0 10px; border-radius: 999px; color: var(--danger); border-color: var(--danger); font-size: 0.74rem; }
+.mini.confirm { width: auto; padding: 0 10px; flex: 0 0 auto; border-radius: 999px; color: var(--danger); border-color: var(--danger); font-size: 0.74rem; }
 
 .scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(2px); }
 .scrim[hidden] { display: none; }
@@ -539,7 +539,7 @@ button:disabled { cursor: progress; opacity: 0.6; }
     flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 14px 8px;
     padding: 8px 12px; border-radius: 12px; border: 1px solid rgba(255, 176, 32, 0.5); background: rgba(255, 176, 32, 0.12); font-size: 0.92rem;
 }
-.update-banner button { background: var(--warn); color: #1a1100; border: 0; border-radius: 999px; padding: 0 16px; min-height: 44px; font-weight: 700; cursor: pointer; }
+.update-banner button { background: var(--warn); color: var(--bg); border: 0; border-radius: 999px; padding: 0 16px; min-height: 44px; font-weight: 700; cursor: pointer; }
 @media (max-width: 640px) { .update-banner { margin: 0 0 6px; border-radius: 0; border-left: 0; border-right: 0; } }
 
 .side-head { flex-wrap: wrap; row-gap: 6px; }
@@ -1035,3 +1035,24 @@ input, textarea, [contenteditable="true"], .bubble, .bubble *, .digest-preview, 
 .bubble table td, .bubble table th { white-space: nowrap; }
 /* large monitors: use the width instead of leaving wide empty margins */
 @media (min-width: 1500px) { .app { max-width: 1680px; } .app > .layout { grid-template-columns: minmax(0, 1fr) 450px; } }
+
+/* ── Approval cards, documents, plug-ins ──────────────────── */
+.act-card { display: grid; gap: 8px; width: 100%; min-width: 0; }
+.message.card-row .msg-body { width: min(100%, 560px); max-width: 100%; }
+.act-warn { margin: 0; padding: 6px 10px; border-left: 3px solid var(--warn); color: var(--text); background: var(--surface-3); border-radius: 6px; font-size: 0.85rem; }
+.act-details { margin: 0; }
+.act-title { margin: 0; overflow-wrap: anywhere; }
+.act-hide { justify-self: start; min-height: 44px; }
+/* never clipped or scrolled inside: whatever is being approved is on screen in full */
+.act-details dd { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.act-today { display: grid; gap: 10px; }
+.act-today:empty { display: none; }
+.act-result { display: grid; gap: 6px; }
+.act-result a.wide-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; min-height: 44px; padding: 0 16px; }
+.set-check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.set-check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.doc-results { display: grid; gap: 8px; }
+.mcp-tool { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.mcp-tool .sk-step-text { flex: 1 1 200px; }
+.mcp-tool select { min-height: 40px; }
+.bubble, .act-details dd { -webkit-user-select: text; user-select: text; }

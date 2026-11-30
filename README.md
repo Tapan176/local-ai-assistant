@@ -169,6 +169,44 @@ your life and how they connect ("Zorya works at Quillon Labs", "Quillon Labs is 
   a Neo4j backend could replace it later without touching the assistant; for one person's life a hosted graph database adds a service
   to run and a size limit, and buys nothing at this scale.
 
+## Approval cards: it proposes, you decide
+
+Anything that writes outside the app is a **card** showing exactly what will happen. Nothing runs until you press **Approve** (in chat or
+under *Today → Waiting for you*). Only that button can approve: there is no chat command, tool or routine that can. A card made after the
+assistant read an email, calendar, web page, document or plug-in says so. Cards expire after 7 days. Approving twice runs once. An
+approved card stays on *Today* for a day (until you hide it), so its link, file or error message is not lost.
+
+- **Calendar events** ("put the dentist in my calendar tomorrow at 3", or *Today → + Calendar event*): approving gives a pre-filled
+  Google Calendar link (tap *Save* there), an `.ics` file for other calendars, and a reminder here. The app cannot write to your calendar
+  by itself: that needs a Google Cloud OAuth app that only you can create.
+- **Email drafts** ("draft an email to …", or *+ Email draft*): approving saves it in your mailbox's **Drafts** folder over IMAP. The app
+  has no way to send email.
+
+## Nudges
+
+*Settings → Nudges* (off until you switch it on). No AI model involved.
+
+- A heads-up a few minutes before a meeting on a connected calendar.
+- Bills in email: a recent message that mentions a payment and a future due date becomes a suggested reminder card (day-first dates such
+  as 05/12/2026). Checked hourly. Each is suggested once. Wording it cannot read confidently is skipped rather than guessed.
+
+## Your documents
+
+Attach a PDF, Word (.docx) or text file with the paperclip, or use *Settings → Documents* (8 MB, up to 100 files). Ask about it in chat
+("what is the room rent limit in my policy?") or search there; answers name the file and page. Search is keyword ranking in your own
+database, so it works with no AI model: if the model is down, chat shows the matching passages. Only the extracted text is kept, not the
+file. Scanned PDFs have no text to read (attach a photo of the page instead).
+
+## Plug-ins (MCP)
+
+*Settings → Plug-ins* connects any remote MCP server over HTTPS and offers its tools to the assistant.
+
+- Every tool starts as **Ask me first** (an approval card per use). You can set it to **Off** or **Run automatically**.
+- Even automatic tools ask after the assistant has read outside content in that turn. Routines never use plug-ins. A tool that changes its
+  description or inputs goes back to *Ask me first*.
+- Only connect servers you trust: they receive what a tool is called with. The access token is stored in your database in clear text and is
+  never shown again or exported. Servers that require an OAuth sign-in are not supported yet.
+
 ## How the assistant understands a request
 
 - **It looks before it answers.** When a message is about your own data (money, dues, money owed, spending, tasks, reminders, notes,
@@ -304,6 +342,19 @@ Try: *"remind me to stretch in 10 minutes"*, *"what's the weather"*, *"search th
 Optional heavier extras (semantic routing for the offline pipeline, local voice, Supermemory):
 `pip install -r requirements-extras.txt`.
 
+## AI providers
+
+Three hosted providers are supported. `TAPAN_LLM_PROVIDER` names the one asked first; every other one that has a key is a fallback.
+
+| Provider | `TAPAN_LLM_PROVIDER` | Key | Models |
+|---|---|---|---|
+| NVIDIA NIM | `nvidia` | `NVIDIA_API_KEY` | `NVIDIA_MODEL`, `NVIDIA_VISION_MODEL` (comma-separated, tried in order); `NVIDIA_BASE_URL`, `NVIDIA_TIMEOUT` |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `TAPAN_OPENROUTER_MODEL` and its fallbacks |
+| OmniRoute (your own gateway) | `omniroute` | `OMNIROUTE_API_KEY` and `TAPAN_OMNIROUTE_URL` | `TAPAN_OMNIROUTE_MODEL` |
+
+NVIDIA's hosted models are rate limited and the list changes: if replies stop, check that the model names still exist at
+`https://integrate.api.nvidia.com/v1/models`. Whichever provider answers receives your messages and the data looked up for them.
+
 ## LLM setup with OmniRoute
 
 [OmniRoute](https://github.com/diegosouzapw/OmniRoute) is a self-hosted OpenAI-compatible gateway that routes
@@ -315,6 +366,11 @@ across many providers (including free tiers) with automatic fallback.
 
 Not every routed model supports tool calling well — if answers feel dumb or tools are ignored, pick a stronger
 model/combo via `TAPAN_OMNIROUTE_MODEL`. Failing providers are skipped for 60 s so one outage doesn't slow every message.
+
+**As a fallback behind OpenRouter** (hosted setup): keep `TAPAN_LLM_PROVIDER=openrouter` and set `TAPAN_OMNIROUTE_URL` (your gateway's
+`/v1` address) and `OMNIROUTE_API_KEY` in the host's environment. If OpenRouter refuses its key, runs out of credit or is down, the next
+provider answers. A gateway on a free host sleeps when idle, so the first reply through it can take a minute. Whatever providers the
+gateway routes to receive your messages and the data looked up for them; free ones may log or train on it.
 
 ## API
 

@@ -26,6 +26,7 @@ class SkillContext:
     store: SQLiteStore
     http: httpx.AsyncClient
     session_id: str = ""
+    outside: bool = False          # this turn has read outside content (email, calendar, web, documents, plug-ins)
 
     def now(self):
         return timeutil.now(self.settings)

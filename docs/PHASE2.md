@@ -68,6 +68,10 @@ Calendar and email connectors (read only), routines, a safety rule for outside c
 skills and learning, and the animated core. Still open from the groups above: calendar and email *writing* (with approval), documents
 search, nudges and weekly review (routines cover part of this), restore from export, undo log, spend meter, native Android app.
 
+Delivered later: approval cards, calendar events and email drafts through them, meeting and bill nudges, document search, and MCP
+plug-ins. Still open: writing to Google Calendar directly (needs the owner's Google Cloud OAuth app), OAuth sign-in for plug-ins, a
+dependable model provider (to be planned), and a native Android app.
+
 ## Ideas worth borrowing from other open-source assistants
 
 - Scheduled agent routines with approval before anything is saved (seen in `amanimran786/jarvis-ai`); our routines are read only today.

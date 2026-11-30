@@ -353,3 +353,20 @@ def test_notebook_and_growth_over_the_api(client):
     assert client.post("/api/notebook", json={"space": "growth", "body": "x" * 20001}, headers=H).status_code == 422
     assert client.delete(f"/api/notebook/{nid}", headers=H).json() == {"ok": True}
     assert client.delete(f"/api/notebook/{nid}", headers=H).status_code == 404
+
+
+async def test_a_reminder_time_already_past_is_said_not_promised(store, settings):
+    from src.agent.skill import SkillContext
+    from src.agent.skills import core, expenses as money_skills
+
+    late = await workspace.create_task(store, settings, title="late", due=f"{day(settings, -2)}T15:30", remind="due")
+    ahead = await workspace.create_task(store, settings, title="ahead", due=f"{day(settings, 3)}T15:30", remind="due")
+    assert late["remind"] == "due" and late["reminder_on"] is False and ahead["reminder_on"] is True
+    ctx = SkillContext(store=store, settings=settings, session_id="s", http=None)
+    said = await core.add_task(ctx, {"title": "late again", "due": f"{day(settings, -1)}T10:00", "remind": "due"})
+    assert "already passed" in said and "I will remind you" not in said
+    assert "I will remind you" in await core.add_task(ctx, {"title": "soon", "due": f"{day(settings, 2)}T10:00", "remind": "due"})
+    soon = await money_skills.add_subscription(ctx, {"name": "Today Co", "amount": "10", "next_renewal_date": day(settings, 0)})
+    later = await money_skills.add_subscription(ctx, {"name": "Later Co", "amount": "10", "next_renewal_date": day(settings, 9)})
+    assert "none is set" in soon and "I will remind you the day before" in later
+

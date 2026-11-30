@@ -1,8 +1,9 @@
 """OpenAI-compatible chat client with tool calling and provider failover.
 
-Providers (tried in priority order, only if configured):
-    OmniRoute  -> self-hosted gateway, ``{omniroute_url}/chat/completions``
+Providers (the one named by ``llm_provider`` first, then the others, each only if configured):
     OpenRouter -> ``openrouter_url``
+    NVIDIA NIM -> ``{nvidia_url}/chat/completions``
+    OmniRoute  -> self-hosted gateway, ``{omniroute_url}/chat/completions``
     Ollama     -> local, via its OpenAI-compatible ``/v1/chat/completions``
 
 The agent always speaks the native OpenAI tool-calling format. If an endpoint rejects the
@@ -28,6 +29,19 @@ from src.config.settings import Settings
 logger = logging.getLogger(__name__)
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_PROVIDER_ORDER = ("openrouter", "nvidia", "omniroute", "ollama")
+
+
+def _visible(content: Any) -> str:
+    """A reply without the model's private reasoning. Some hosted reasoning models leave out the opening tag, and a reply cut off
+    mid-thought has no closing one: neither may reach the user as an answer."""
+    text = _THINK_RE.sub("", str(content or ""))
+    low = text.lower()
+    if "</think>" in low and "<think>" not in low:
+        text = text[low.rindex("</think>") + len("</think>"):]
+    elif low.lstrip().startswith("<think>"):
+        text = ""
+    return text.strip()
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 _COOLDOWN_SECONDS = 60.0
 # A bad key stays bad until someone changes it, so back off longer. "No credit" is fixed by adding credit, and the refusal itself is
@@ -35,6 +49,8 @@ _COOLDOWN_SECONDS = 60.0
 _LONG_COOLDOWN = {401: 300.0, 402: 90.0, 403: 300.0}
 DEFAULT_MAX_TOKENS = 2048          # replies and tool calls are short; without a limit OpenRouter reserves the model's maximum and answers 402 to a small balance
 _AFFORD_RE = re.compile(r"can only afford (\d+)", re.IGNORECASE)
+_PROVIDERS = {"openrouter": ("OpenRouter", "OPENROUTER_API_KEY"), "nvidia": ("NVIDIA NIM", "NVIDIA_API_KEY"),
+              "omniroute": ("OmniRoute", "OMNIROUTE_API_KEY"), "ollama": ("Ollama", "its API key")}
 
 
 @dataclass(slots=True)
@@ -112,6 +128,14 @@ class ChatClient:
                 models=[s.omniroute_model],
                 timeout=float(s.omniroute_timeout),
             )
+        if s.nvidia_api_key:
+            found["nvidia"] = Endpoint(
+                name="nvidia",
+                url=f"{s.nvidia_url.rstrip('/')}/chat/completions",
+                api_key=s.nvidia_api_key,
+                models=_split_models(s.nvidia_model),
+                timeout=float(s.nvidia_timeout),
+            )
         if s.openrouter_api_key:
             found["openrouter"] = Endpoint(
                 name="openrouter",
@@ -130,7 +154,7 @@ class ChatClient:
             timeout=float(s.ollama_timeout),
         )
 
-        order = [provider] + [n for n in ("omniroute", "openrouter", "ollama") if n != provider]
+        order = [provider] + [n for n in _PROVIDER_ORDER if n != provider]
         return [found[n] for n in order if n in found]
 
     @property
@@ -151,23 +175,41 @@ class ChatClient:
             kind = "other"
         self._failures[key] = kind
         self.stats["last_error"] = f"{key}: {type(exc).__name__}{f' {status}' if status else ''}: {str(exc)[:160]}"
-        self._cooldown[key] = time.monotonic() + _LONG_COOLDOWN.get(status or 0, _COOLDOWN_SECONDS)
+        until = time.monotonic() + _LONG_COOLDOWN.get(status or 0, _COOLDOWN_SECONDS)
+        self._cooldown[key] = until
+        if status == 401:                       # the key belongs to the provider, not the model: go straight to the next provider
+            self._cooldown[key.split(":", 1)[0]] = until
+
+    def _resting(self, endpoint: str, key: str) -> bool:
+        now = time.monotonic()
+        return self._cooldown.get(endpoint, 0.0) > now or self._cooldown.get(key, 0.0) > now
 
     def explain_failure(self) -> str:
         """Why the last attempt to reach a model failed, in words the owner can act on. '' when nothing has failed."""
-        kinds = {k for key, k in self._failures.items() if not key.startswith("ollama:")} or set(self._failures.values())
+        by_provider: dict[str, set[str]] = {}
+        for key, kind in self._failures.items():
+            by_provider.setdefault(key.split(":", 1)[0], set()).add(kind)
+        remote = {name: kinds for name, kinds in by_provider.items() if name != "ollama"}     # a missing local model is not news
+        said = [self._explain_one(name, kinds) for name, kinds in (remote or by_provider).items()]
+        chosen = self.settings.llm_provider.lower().strip()
+        if said and chosen in ("openrouter", "nvidia", "omniroute") and not getattr(self.settings, f"{chosen}_api_key"):
+            name, key_setting = _PROVIDERS[chosen]
+            said.insert(0, f"{name} is selected but {key_setting} is not set.")
+        return " ".join(said)
+
+    @staticmethod
+    def _explain_one(provider: str, kinds: set[str]) -> str:
+        name, key_setting = _PROVIDERS.get(provider, (provider, "its API key"))
         if "credit" in kinds:
-            return ("The AI provider (OpenRouter) says the account is out of credit. Add a little credit at openrouter.ai/credits, "
-                    "or set TAPAN_OPENROUTER_MODEL to a free model.")
+            hint = " Add a little credit at openrouter.ai/credits, or set TAPAN_OPENROUTER_MODEL to a free model." if provider == "openrouter" else ""
+            return f"The AI provider ({name}) says the account is out of credit.{hint}"
         if "key" in kinds:
-            return "The AI provider rejected the API key. It may have been rotated or revoked: set a new TAPAN_OPENROUTER_API_KEY."
+            return f"The AI provider ({name}) rejected the API key. It may have been rotated or revoked: set a new {key_setting}."
         if "rate" in kinds:
-            return "The AI provider is rate limiting requests right now. It usually clears within a minute."
+            return f"The AI provider ({name}) is rate limiting requests right now. It usually clears within a minute."
         if "network" in kinds:
-            return "I could not reach the AI provider (network problem). It usually comes back on its own."
-        if kinds:
-            return "The AI provider returned errors for every model I tried."
-        return ""
+            return f"I could not reach the AI provider ({name}): a network problem, or it is still waking up. Try again in a minute."
+        return f"The AI provider ({name}) returned errors for every model I tried."
 
     # ── public API ──────────────────────────────────────────────────
     async def complete(
@@ -182,7 +224,7 @@ class ChatClient:
         for endpoint in self.endpoints():
             for model in endpoint.models:
                 key = f"{endpoint.name}:{model}"
-                if self._cooldown.get(key, 0.0) > time.monotonic():
+                if self._resting(endpoint.name, key):
                     continue
                 try:
                     result = await self._call(endpoint, model, key, messages, tools, temperature, json_mode)
@@ -201,27 +243,29 @@ class ChatClient:
 
     async def complete_vision(self, messages: list[dict[str, Any]], max_tokens: int = 700) -> ChatResult | None:
         """Like ``complete`` but for messages that carry pictures, using the vision model first and the primary model as a fallback.
-        Only providers that can take pictures are tried (OpenRouter and OmniRoute); a local text-only model is skipped."""
+        Only providers that can take pictures are tried (OpenRouter, NVIDIA NIM and OmniRoute); a local text-only model is skipped."""
         s = self.settings
         self.stats["calls"] += 1
         for endpoint in self.endpoints():
             if endpoint.name == "openrouter":
                 free_vision = [m for m in _split_models(s.openrouter_free_model) if "gemma" in m or "-vl" in m]     # the free ones that can see
                 models = [m for m in dict.fromkeys((s.vision_model, s.openrouter_model, *free_vision)) if m]
+            elif endpoint.name == "nvidia":
+                models = _split_models(s.nvidia_vision_model)
             elif endpoint.name == "omniroute":
                 models = [s.omniroute_model]
             else:
                 continue
             for model in models:
                 key = f"{endpoint.name}:{model}:vision"
-                if self._cooldown.get(key, 0.0) > time.monotonic():
+                if self._resting(endpoint.name, key):
                     continue
                 try:
                     payload = self._payload(model, messages, None, 0.2, False)
                     payload["max_tokens"] = max_tokens
                     data = await self._post(endpoint, payload)
                     choices = data.get("choices") or []
-                    content = _THINK_RE.sub("", str(((choices[0] if choices else {}).get("message") or {}).get("content") or "")).strip()
+                    content = _visible(((choices[0] if choices else {}).get("message") or {}).get("content"))
                 except Exception as exc:  # network error, a model that cannot take pictures (400/404), bad payload
                     logger.warning("LLM %s failed on a picture: %s", key, type(exc).__name__)
                     self._record_failure(key, exc)
@@ -261,6 +305,9 @@ class ChatClient:
                 text_payload = self._payload(model, self._to_text_protocol(messages, tools), None, temperature, json_mode)
                 data = await self._post(endpoint, text_payload)
                 use_text = True
+            elif json_mode and not tools and exc.response.status_code in (400, 422):
+                payload.pop("response_format", None)           # not every hosted model accepts JSON mode; the prompt still asks for JSON
+                data = await self._post(endpoint, payload)
             else:
                 raise
 
@@ -268,7 +315,7 @@ class ChatClient:
         if not choices:
             return None
         message = choices[0].get("message") or {}
-        content = _THINK_RE.sub("", str(message.get("content") or "")).strip()
+        content = _visible(message.get("content"))
         calls = self._parse_native_calls(message.get("tool_calls"))
 
         if use_text or (tools and not calls and "<tool_call>" in content):

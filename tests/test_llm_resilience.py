@@ -139,6 +139,139 @@ async def test_a_pictures_failure_is_explained_too():
     assert await c.complete_vision(MSG) is None and "out of credit" in c.explain_failure()
 
 
+# ── the fallback gateway ───────────────────────────────────────────────
+GATEWAY = {"omniroute_url": "https://gateway.example.test/v1/", "omniroute_api_key": "test-gateway-key-not-real"}
+
+
+async def test_the_gateway_answers_when_openrouter_refuses_the_key():
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, str(req.url.path), req.headers.get("authorization")))
+        return ok() if req.url.host == "gateway.example.test" else httpx.Response(401)
+
+    c = make(handler, openrouter_model="paid/a", openrouter_fallback_model="paid/b", openrouter_free_model="free/c", **GATEWAY)
+    got = await c.complete(MSG)
+    assert got and got.content == "hello" and got.provider == "omniroute" and c.explain_failure() == ""
+    # one refusal is enough: the same key is not offered for every other model, now or on the next message
+    assert [h for h, _, _ in seen] == ["openrouter.ai", "gateway.example.test"]
+    assert seen[1][1] == "/v1/chat/completions" and seen[1][2] == "Bearer test-gateway-key-not-real"
+    assert seen[0][2] == "Bearer test-key-not-real"                         # each provider only ever sees its own key
+    await c.complete(MSG)
+    assert [h for h, _, _ in seen][2:] == ["gateway.example.test"]
+
+
+async def test_without_a_gateway_key_only_openrouter_is_used():
+    c = make(lambda req: ok(), omniroute_url=GATEWAY["omniroute_url"])
+    assert [e.name for e in c.endpoints()] == ["openrouter", "ollama"]
+
+
+async def test_when_both_providers_fail_both_are_named_with_what_to_fix():
+    def handler(req):
+        if req.url.host == "openrouter.ai":
+            return httpx.Response(401)
+        raise httpx.ConnectError("asleep")
+
+    c = make(handler, openrouter_free_model="", **GATEWAY)
+    assert await c.complete(MSG) is None
+    why = c.explain_failure()
+    assert "OpenRouter) rejected the API key" in why and "OPENROUTER_API_KEY" in why and "could not reach the AI provider (OmniRoute)" in why
+    assert "test-gateway-key" not in why and "test-key" not in why
+
+
+# ── NVIDIA NIM ─────────────────────────────────────────────────────────
+NIM = {"nvidia_api_key": "test-nim-key-not-real", "nvidia_model": "vendor/fast, vendor/big"}
+
+
+def nim(handler, **overrides):
+    s = Settings(llm_provider="nvidia", environment="local", sqlite_path=":memory:", ollama_url="http://127.0.0.1:9/api/chat", **{**NIM, **overrides})
+    return ChatClient(s, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+
+async def test_nvidia_is_asked_first_when_chosen_with_its_own_key_and_models():
+    seen = []
+
+    def handler(req):
+        model = json.loads(req.content)["model"]
+        seen.append((str(req.url), req.headers.get("authorization"), model))
+        return ok() if model == "vendor/big" else httpx.Response(500)
+
+    c = nim(handler, openrouter_api_key="test-key-not-real")
+    assert [e.name for e in c.endpoints()] == ["nvidia", "openrouter", "ollama"] and c.configured
+    got = await c.complete(MSG)
+    assert got.provider == "nvidia" and got.model == "vendor/big"
+    assert seen == [("https://integrate.api.nvidia.com/v1/chat/completions", "Bearer test-nim-key-not-real", m) for m in ("vendor/fast", "vendor/big")]
+
+
+async def test_openrouter_still_comes_first_when_it_is_chosen_and_nvidia_backs_it_up():
+    c = make(lambda req: ok() if "nvidia" in req.url.host else httpx.Response(401), **NIM)
+    assert [e.name for e in c.endpoints()] == ["openrouter", "nvidia", "ollama"]
+    assert (await c.complete(MSG)).provider == "nvidia"
+
+
+async def test_a_missing_or_refused_nvidia_key_is_named():
+    c = nim(lambda req: httpx.Response(401), nvidia_api_key="", openrouter_api_key="test-key-not-real", openrouter_free_model="")
+    assert await c.complete(MSG) is None
+    assert c.explain_failure().startswith("NVIDIA NIM is selected but NVIDIA_API_KEY is not set.")
+    c = nim(lambda req: httpx.Response(403))
+    assert await c.complete(MSG) is None
+    assert "NVIDIA NIM) rejected the API key" in c.explain_failure() and "NVIDIA_API_KEY" in c.explain_failure()
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("<think>secret plan</think>Hello", "Hello"),
+    ("the model thinking aloud</think>\n\nHello", "Hello"),
+    ("Hello, the tag <think> is written like that", "Hello, the tag <think> is written like that"),
+])
+async def test_private_reasoning_never_reaches_the_user(raw, shown):
+    c = nim(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": raw, "reasoning_content": "secret"}}]}))
+    assert (await c.complete(MSG)).content == shown
+
+
+async def test_a_reply_cut_off_mid_thought_is_not_an_answer_and_the_next_model_is_tried():
+    def handler(req):
+        cut = json.loads(req.content)["model"] == "vendor/fast"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<think>still going" if cut else "hello"}}]})
+
+    got = await nim(handler).complete(MSG)
+    assert got.content == "hello" and got.model == "vendor/big"
+
+
+async def test_a_model_that_refuses_json_mode_is_asked_again_without_it():
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(400) if "response_format" in bodies[-1] else ok()
+
+    got = await nim(handler).complete(MSG, json_mode=True)
+    assert got.content == "hello" and [("response_format" in b) for b in bodies] == [True, False]
+
+
+async def test_pictures_go_to_the_nvidia_vision_models():
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["model"])
+        return ok()
+
+    await nim(handler, nvidia_vision_model="vendor/eyes").complete_vision(MSG)
+    assert seen == ["vendor/eyes"]
+
+
+def test_nvidia_settings_come_from_the_environment(monkeypatch):
+    for name in ("NVIDIA_API_KEY", "NVIDIA_BASE_URL", "NVIDIA_MODEL", "NVIDIA_VISION_MODEL", "NVIDIA_TIMEOUT"):
+        monkeypatch.delenv(name, raising=False)
+    s = Settings.from_env()
+    assert s.nvidia_api_key == "" and s.nvidia_url == "https://integrate.api.nvidia.com/v1" and s.nvidia_model.split(",")[0] == "z-ai/glm-5.3-flash"
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-nim-key-not-real")
+    monkeypatch.setenv("NVIDIA_BASE_URL", "https://nim.example.test/v1/")
+    monkeypatch.setenv("NVIDIA_MODEL", "vendor/one")
+    s = Settings.from_env()
+    assert (s.nvidia_api_key, s.nvidia_url, s.nvidia_model) == ("test-nim-key-not-real", "https://nim.example.test/v1", "vendor/one")
+    assert s.openrouter_api_key != s.nvidia_api_key and s.omniroute_api_key != s.nvidia_api_key        # each provider has its own key
+
+
 # ── what the user sees when the AI is down ─────────────────────────────
 class DeadLLM:
     configured = True

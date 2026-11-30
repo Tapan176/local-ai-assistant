@@ -127,7 +127,9 @@ async def add_subscription(ctx: SkillContext, args: dict[str, Any]) -> str:
                                         next_date=args.get("next_renewal_date"), category=args.get("category") or "other")
     except expenses.ExpenseError as exc:
         return str(exc)
-    return f"Tracking {sub['name']}: {_fmt(ctx, sub['amount_minor'])} {sub['cycle']} ({_fmt(ctx, sub['monthly_minor'])} a month), next renewal {sub['next_date']}. I will remind you the day before."
+    linked = await ctx.store.fetchone("SELECT reminder_id FROM ex_subs WHERE id = ?", (sub["id"],))
+    promise = "I will remind you the day before." if linked and linked["reminder_id"] else "It renews too soon for a reminder the day before, so none is set."
+    return f"Tracking {sub['name']}: {_fmt(ctx, sub['amount_minor'])} {sub['cycle']} ({_fmt(ctx, sub['monthly_minor'])} a month), next renewal {sub['next_date']}. {promise}"
 
 
 async def add_owed_payment(ctx: SkillContext, args: dict[str, Any]) -> str:

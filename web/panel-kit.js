@@ -35,8 +35,9 @@
             const busy = host().busyStart(method === 'DELETE' ? 'Deleting…' : 'Saving…');   // covers the save AND the reload that follows it
             const run = chain.then(async () => {
                 try {
-                    await host().api(path, jsonOpts(method, body));
-                    if (doneText) { host().toast(doneText); host().announce(doneText); }
+                    const res = await host().api(path, jsonOpts(method, body));
+                    const said = typeof doneText === 'function' ? doneText(res) : doneText;      // a message may depend on what was saved
+                    if (said) { host().toast(said, said.length > 40 ? 5000 : undefined); host().announce(said); }
                     return true;
                 } catch (err) {
                     const msg = await errorText(err);

@@ -15,9 +15,9 @@ from src.agent import spending, weather
 TABLES = (
     "memories", "people", "calendar_events", "reminders", "tasks", "notes",
     "ex_banks", "ex_payments", "ex_emis", "ex_spend", "ex_subs",
-    "kg_nodes", "kg_edges", "routines", "lr_skills", "lr_steps", "lr_practice", "financial_accounts", "financial_transactions", "persona_profile", "episodes",
+    "kg_nodes", "kg_edges", "actions", "doc_files", "doc_chunks", "routines", "lr_skills", "lr_steps", "lr_practice", "financial_accounts", "financial_transactions", "persona_profile", "episodes",
 )
-SETTING_KEYS = (spending.BUDGET_KEY, weather.HOME_KEY)
+SETTING_KEYS = (spending.BUDGET_KEY, weather.HOME_KEY, "nudge_config")
 FORMAT = 1
 
 

@@ -208,7 +208,7 @@ async def add_task(ctx: SkillContext, args: dict[str, Any]) -> str:
         return str(exc)
     when = f" (due {task['due_date']}{' ' + task['due_time'] if task['due_time'] else ''})" if task["due_date"] else ""
     extra = f" in project {task['project']}" if task["project"] else ""
-    note = " I will remind you." if task["remind"] else ""
+    note = "" if not task["remind"] else " I will remind you." if task["reminder_on"] else " That reminder time has already passed, so no reminder is set."
     return f"Added task #{task['id']}: {task['title']}{extra}{when}.{note}"
 
 

@@ -29,7 +29,7 @@ class LLMDispatcher:
                 model_name=settings.semantic_intent_model,
                 threshold=settings.semantic_intent_threshold,
             )
-        # Unified OpenAI-compatible client (OmniRoute -> OpenRouter -> Ollama) shared with the agent.
+        # Unified OpenAI-compatible client (OpenRouter / NVIDIA NIM / OmniRoute, then Ollama) shared with the agent.
         self.chat_client = ChatClient(settings)
         # Initialize BitNet backend if enabled
         self._bitnet_backend: BitNetBackend | None = None
@@ -129,12 +129,12 @@ class LLMDispatcher:
         temperature: float = 0.5,
         json_mode: bool = False,
     ) -> str:
-        """Try OmniRoute → OpenRouter → Ollama → BitNet → heuristic fallback."""
+        """Try the configured providers → Ollama → BitNet → heuristic fallback."""
         provider = self.settings.llm_provider.lower()
         if provider == "mock":
             return self._heuristic_generation(system, context, user, temperature, json_mode)
 
-        # 1. Unified chain: OmniRoute -> OpenRouter -> Ollama (primary model)
+        # 1. Unified chain: the chosen provider, then the other configured ones, then Ollama
         messages = [
             {"role": "system", "content": system},
             {"role": "system", "content": context},

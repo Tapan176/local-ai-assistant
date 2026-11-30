@@ -747,3 +747,30 @@ async def test_routines_claim_once_on_postgres(pg):
     r = await routines.create(pg, "Morning", "summarise my day", "09:00")
     got = await asyncio.gather(*(routines.claim(pg, r["id"], "2026-11-30") for _ in range(5)))
     assert got.count(True) == 1 and (await routines.get(pg, r["id"]))["last_run"] == "2026-11-30"
+
+
+async def test_approval_cards_nudge_claims_and_documents_work_on_postgres(pg, settings):
+    import asyncio
+
+    import httpx
+
+    from src.agent import action_kinds, approvals, documents, nudges, timeutil  # noqa: F401
+    from src.agent.skill import SkillContext
+
+    when = (timeutil.now(settings) + timedelta(days=2)).isoformat()
+    card = await approvals.propose(pg, settings, "reminder", {"title": "Pay water", "when": when}, dedupe_key="k1")
+    assert card and await approvals.propose(pg, settings, "reminder", {"title": "Pay water", "when": when}, dedupe_key="k1") is None
+    assert await approvals.propose(pg, settings, "reminder", {"title": "No key", "when": when})
+    assert await approvals.propose(pg, settings, "reminder", {"title": "No key", "when": when})                      # several cards without a key are fine
+    async with httpx.AsyncClient() as http:
+        ctx = SkillContext(settings=settings, store=pg, http=http, session_id="approved")
+        results = await asyncio.gather(*(approvals.approve(ctx, card["id"]) for _ in range(4)), return_exceptions=True)
+    assert sum(isinstance(r, dict) for r in results) == 1
+    assert (await pg.fetchone("SELECT COUNT(*) AS n FROM reminders WHERE title = 'Pay water'"))["n"] == 1
+    claims = await asyncio.gather(*(nudges.claim(pg, "meet:abc") for _ in range(4)))
+    assert claims.count(True) == 1
+    text = ("The annual premium is Rs 12,500. " * 80).encode() + b" The grace period is thirty days."
+    doc = await documents.add(pg, "policy.txt", text)
+    assert (await documents.search(pg, "grace period"))[0]["document"] == "policy.txt"
+    assert await documents.delete(pg, doc["id"]) == "policy.txt"
+    assert (await pg.fetchone("SELECT COUNT(*) AS n FROM doc_chunks"))["n"] == 0

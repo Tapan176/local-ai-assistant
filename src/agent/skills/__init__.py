@@ -7,7 +7,7 @@ from typing import Any
 from src.agent.skill import SkillRegistry
 from src.config.settings import Settings
 
-from . import briefing, connect, core, expenses, graph, learning, legacy, local, notebook, web
+from . import actions, briefing, connect, core, expenses, graph, learning, legacy, local, notebook, web
 
 
 def build_registry(settings: Settings, finance: Any = None, people: Any = None, calendar: Any = None) -> SkillRegistry:
@@ -20,6 +20,7 @@ def build_registry(settings: Settings, finance: Any = None, people: Any = None, 
     graph.register(registry)
     learning.register(registry)
     connect.register(registry)
+    actions.register(registry)
     if finance and people and calendar:
         legacy.register(registry, finance, people, calendar)
     if settings.local_skills_enabled:

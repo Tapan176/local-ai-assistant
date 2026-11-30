@@ -20,6 +20,7 @@ from src.agent import graph, timeutil
 from src.agent.expenses import ExpenseError, NotFound
 from src.agent.skills.web import USER_AGENT, UnsafeURL, assert_public_url
 from src.config.settings import Settings
+from src.integrations import testhosts
 
 try:  # optional at import time so the app still runs if the libraries are missing
     import icalendar
@@ -62,12 +63,13 @@ async def _download(http: httpx.AsyncClient, url: str) -> bytes:
         return hit[1]
     current = url
     for _ in range(4):
-        if urlparse(current).scheme != "https":
-            raise ExpenseError("A calendar address must start with https://.")
-        try:
-            await assert_public_url(current)
-        except UnsafeURL as exc:
-            raise ExpenseError(f"That address cannot be used: {exc}") from None
+        if not testhosts.is_test_url(current):                    # (stand-in servers for tests only; never allowed in production)
+            if urlparse(current).scheme != "https":
+                raise ExpenseError("A calendar address must start with https://.")
+            try:
+                await assert_public_url(current)
+            except UnsafeURL as exc:
+                raise ExpenseError(f"That address cannot be used: {exc}") from None
         try:
             async with http.stream("GET", current, headers={"User-Agent": USER_AGENT}, timeout=15.0, follow_redirects=False) as resp:
                 if resp.is_redirect and resp.headers.get("location"):
@@ -97,7 +99,7 @@ async def add(store: Any, http: httpx.AsyncClient, name: Any, url: Any) -> list[
     address = str(url or "").strip()
     if address.lower().startswith("webcal://"):
         address = "https://" + address[9:]
-    if not address.lower().startswith("https://") or len(address) > 1000:
+    if not (address.lower().startswith("https://") or testhosts.is_test_url(address)) or len(address) > 1000:
         raise ExpenseError("Paste the calendar's private iCal address (it starts with https://).")
     items = await feeds(store)
     if len(items) >= MAX_FEEDS:

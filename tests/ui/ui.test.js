@@ -17,6 +17,8 @@ const workJs = fs.readFileSync(ROOT + "work.js", "utf8");
 const growthJs = fs.readFileSync(ROOT + "growth.js", "utf8");
 const learnJs = fs.readFileSync(ROOT + "learn.js", "utf8");
 const connectJs = fs.readFileSync(ROOT + "settings-connect.js", "utf8");
+const moreJs = fs.readFileSync(ROOT + "settings-more.js", "utf8");
+const actionsJs = fs.readFileSync(ROOT + "actions.js", "utf8");
 const memoryJs = fs.readFileSync(ROOT + "settings-memory.js", "utf8");
 
 let failures = 0;
@@ -27,7 +29,7 @@ const FRAME = (token) => JSON.stringify({ auth: token });
 // routes: { "GET /api/history": body | (url) => body | {status, body} }
 function boot({ storage = {}, coarse = false, routes: extra = {}, url, ua, standalone = false, drawer = false, sw = false, insecure = false, push, noPush = false, version, speech = false } = {}) {
   // the poller hits /api/notifications on every boot, so it is always answered; other unknown routes are a 401
-  const routes = { "GET /api/notifications": { notifications: [] }, ...extra };
+  const routes = { "GET /api/notifications": { notifications: [] }, "GET /api/actions": { actions: [] }, ...extra };
   const dom = new JSDOM(html, { url: url || "https://tapan.example.com/web/index.html", runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window;
   w.__TAPAN_NO_AUTOINIT = true;
@@ -92,6 +94,8 @@ function boot({ storage = {}, coarse = false, routes: extra = {}, url, ua, stand
   w.eval(integrationsJs);
   w.eval(memoryJs);
   w.eval(connectJs);
+  w.eval(moreJs);
+  w.eval(actionsJs);
   w.eval(moneyJs);
   w.eval(moneySpendJs);
   w.eval(kitJs);
@@ -139,6 +143,31 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   t.say(t.sockets[1], { type: "auth_ok" });
   check("auth_ok => Online, overlay gone", t.pill().dataset.state === "online" && t.overlay().classList.contains("hidden"));
   check("Lock button appears once a token is stored", !t.$("lock-btn").classList.contains("hidden"));
+  {
+    const lk = boot({ storage: { "tapan.token": "tok" }, routes: { "GET /api/history": { messages: [{ role: "user", text: "private words", ts: "2026-11-24T10:00:00+00:00" }] } } });
+    authed(lk); await wait(60);
+    let reloaded = 0; lk.w.TapanHost.reload = () => { reloaded += 1; };
+    const had = /private words/.test(lk.chat().textContent);
+    lk.$("lock-btn").click(); await wait(20);
+    check("Lock forgets the token, wipes the conversation from the screen and starts the page afresh", had && !/private words/.test(lk.chat().textContent) && lk.w.localStorage.getItem("tapan.token") === null && !lk.overlay().classList.contains("hidden") && reloaded === 1);
+  }
+
+  // ── a phone losing signal ──
+  {
+    const net = boot({ routes: { "GET /api/history": { messages: [] }, "GET /api/briefing": {}, "POST /api/client-report": { ok: true } } }); authed(net); await wait(60);
+    const box = net.$("user-input");
+    const type = (v) => { box.value = v; box.dispatchEvent(new net.w.Event("input", { bubbles: true })); };
+    const sock = () => net.sockets[net.sockets.length - 1];
+    net.w.dispatchEvent(new net.w.Event("offline")); await wait(10);
+    const before = sock().sent.length; type("typed with no signal"); net.$("send-btn").click(); await wait(10);
+    check("offline: nothing is sent into a dead connection; the words stay in the box and it says why", sock().sent.length === before && box.value === "typed with no signal" && /offline/i.test(net.$("toast").textContent));
+    net.w.dispatchEvent(new net.w.Event("online")); await wait(20); net.open(sock()); net.say(sock(), { type: "auth_ok" }); await wait(20);
+    net.$("send-btn").click(); await wait(20);
+    check("offline: back online the same words go once", sock().sent.includes("typed with no signal") && box.value === "", JSON.stringify([net.sockets.map((x) => x.sent), box.value, net.$("toast").textContent, net.pill().dataset.state, net.$("send-btn").disabled]));
+    const count = net.sockets.length;
+    net.w.dispatchEvent(new net.w.Event("online")); await wait(20); net.open(sock()); net.say(sock(), { type: "auth_ok" }); await wait(20);
+    check("offline: a reconnect in the middle of an answer ends the waiting instead of leaving 'Thinking' on screen", net.sockets.length === count + 1 && net.pill().dataset.state === "online" && !net.chat().querySelector(".message.working"));
+  }
 
   // ── 3. Rejected / stale token ───────────────────────────────────
   t = boot({ storage: { "tapan.token": "stale" } });
@@ -269,7 +298,10 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   check("weather line is shown", /Mumbai: now 29/.test(today.textContent) && !/2026-11-24/.test(today.textContent));
   check("overdue reminders are flagged", /Overdue/.test(today.querySelector(".row.overdue").textContent));
   check("reminders, tasks and events appear", ["Call mom", "Dentist", "Write report", "Standup"].every((x) => today.textContent.includes(x)));
-  today.querySelector('button[aria-label="Cancel reminder: Call mom"]').click(); await wait(30);
+  const cancelBtn = today.querySelector('button[aria-label="Cancel reminder: Call mom"]');
+  cancelBtn.click(); await wait(30);
+  check("one tap on a reminder's × only asks", !t.calls.some((c) => c.method === "DELETE") && cancelBtn.textContent === "Cancel?" && /Tap again/.test(cancelBtn.getAttribute("aria-label")) && today.textContent.includes("Call mom"));
+  cancelBtn.click(); await wait(30);
   check("cancelling a reminder calls the API and removes the row", t.calls.some((c) => c.method === "DELETE" && c.url === "/api/reminders/1") && !today.textContent.includes("Call mom"));
   today.querySelector('button[aria-label="Mark done: Write report"]').click(); await wait(30);
   check("completing a task calls the API and removes the row", t.calls.some((c) => c.method === "POST" && c.url === "/api/tasks/5/complete") && !today.textContent.includes("Write report"));
@@ -989,6 +1021,26 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   }
   const openPayCard = (m) => { m.t.$("panel-money").querySelectorAll("details.mn-pay").forEach((d) => { d.open = true; }); };
 
+  // a collapsed payment must say it is behind, and never call a missed date "next"
+  m = moneyBootV2({ pays: [v2Pay({ next_due: "2026-10-05", emis: [mkEmi(21, 1, 300000, "2026-10-05", "overdue"), mkEmi(22, 2, 300000, "2026-11-05", "overdue"), mkEmi(23, 3, 300000, "2026-12-05", "upcoming"), mkEmi(24, 4, 300000, "2027-01-05", "upcoming")] }),
+    v2Pay({ id: 4, title: "Card bill", kind: "due", emi_count: 1, next_due: "2026-11-20", emis: [mkEmi(41, 1, 150000, "2026-11-20", "overdue")] })] });
+  await wait(60); await openMoney(m, "Payments");
+  const headOf = (name) => [...m.t.$("panel-money").querySelectorAll("details.mn-pay > summary")].find((x) => x.textContent.includes(name)).textContent;
+  check("money: a collapsed loan says how many EMIs are overdue and for how long", /2 EMIs overdue · ₹6,000 · oldest by 50 days/.test(headOf("Car loan")), headOf("Car loan"));
+  check("money: ...and 'next' is the first date still ahead", /next [^·]*Dec/.test(headOf("Car loan")) && !/next [^·]*Oct/.test(headOf("Car loan")), headOf("Car loan"));
+  check("money: a missed one-off bill reads 'was due', with the days", /was due/.test(headOf("Card bill")) && /Overdue by 4 days/.test(headOf("Card bill")), headOf("Card bill"));
+
+  // ticking changes the date a payment sorts by: the cards must stay put until the user comes back to the list
+  const shift = v2Pay({ id: 4, title: "Phone loan", next_due: "2026-12-10", emis: [mkEmi(31, 1, 100000, "2026-12-10", "upcoming", { custom: false })] });
+  m = moneyBootV2({ pays: [v2Pay(), shift] }); await wait(60); await openMoney(m, "Payments");
+  const titles = () => [...m.t.$("panel-money").querySelectorAll("details.mn-pay .mn-pay-title")].map((x) => x.textContent).join(",");
+  const firstOrder = titles();
+  m.state.pays[0].next_due = "2027-03-05"; openPayCard(m);
+  m.t.$("panel-money").querySelector(".mn-emi input[type=checkbox]").click(); await wait(120);
+  check("money: a payment does not move in the list while its EMIs are being ticked", firstOrder === "Car loan,Phone loan" && titles() === firstOrder, firstOrder + " | " + titles());
+  mbtn(m, "Overview").click(); await wait(80); mbtn(m, "Payments").click(); await wait(80);
+  check("money: ...and the list is sorted again on the next visit", titles() === "Phone loan,Car loan", titles());
+
   // ── the reported bug: ticking several EMIs quickly dropped all but the first ──
   m = moneyBootV2(); m.state.delay = 60; await wait(60); await openMoney(m, "Payments"); openPayCard(m);
   const ticks = () => [...m.t.$("panel-money").querySelectorAll(".mn-emi input[type=checkbox]")];
@@ -1598,6 +1650,27 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
   check("more: ...Lock appears once there is a token to forget", !nv.$("more-lock").classList.contains("hidden"));
   nv.$("more-close").click(); await wait(10);
   check("nav: every button in the bar and the menu has a name", [...nv.$("bottom-nav").querySelectorAll("button"), ...more().querySelectorAll("button")].every((b) => (b.textContent.trim() || b.getAttribute("aria-label"))));
+  {
+    const bk = boot({ routes: navRoutes(), drawer: true }); authed(bk); await wait(40);
+    let backs = 0; const realBack = bk.w.history.back.bind(bk.w.history); bk.w.history.back = () => { backs += 1; realBack(); };
+    const sheet = () => !bk.$("more-sheet").classList.contains("hidden");
+    const open = () => bk.$("app").dataset.panel === "open";
+    const pressBack = () => bk.w.dispatchEvent(new bk.w.PopStateEvent("popstate"));
+    dest(bk, "more").click(); await wait(20);
+    check("back: opening the More menu adds a history entry, so Back has something to close", sheet() && bk.w.history.state && bk.w.history.state.tapanPanel === true);
+    pressBack(); await wait(20);
+    check("back: Back closes the More menu and nothing else", !sheet() && !open() && !bk.$("app").hasAttribute("inert"));
+    dest(bk, "today").click(); await wait(20); dest(bk, "more").click(); await wait(20); pressBack(); await wait(20);
+    check("back: with a page open, Back closes the menu first and keeps the page", !sheet() && open());
+    pressBack(); await wait(20);
+    check("back: ...and the next Back closes the page", !open());
+    backs = 0; dest(bk, "more").click(); await wait(20); bk.$("more-settings").click(); await wait(80);
+    check("back: choosing from the menu opens the page without a stray Back undoing it", open() && !sheet() && backs === 0 && bk.$("panel-title").textContent === "Settings");
+    pressBack(); await wait(20);
+    check("back: ...and Back then closes it", !open());
+    backs = 0; dest(bk, "more").click(); await wait(20); bk.$("more-close").click(); await wait(60);
+    check("back: closing the menu with its button takes its history entry away again", !sheet() && backs === 1);
+  }
 
   // themes
   let th = boot({ routes: navRoutes(), drawer: true }); authed(th); await wait(30);
@@ -1641,7 +1714,7 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     const submit = (t) => t.$("composer").dispatchEvent(new t.w.Event("submit", { bubbles: true, cancelable: true }));
 
     let pt = await picBoot();
-    check("pictures: the composer has a named attach button and a hidden picture input that accepts images", pt.$("attach-btn") && /attach a picture/i.test(pt.$("attach-btn").getAttribute("aria-label")) && pt.$("file-input").accept === "image/*" && pt.$("file-input").multiple);
+    check("pictures: the composer has a named attach button and a hidden picture input that accepts images", pt.$("attach-btn") && /attach a picture/i.test(pt.$("attach-btn").getAttribute("aria-label")) && pt.$("file-input").accept.startsWith("image/*") && pt.$("file-input").multiple);
     check("pictures: the tray starts hidden", pt.$("attach-tray").classList.contains("hidden"));
     check("pictures: Send is disabled with nothing typed and nothing attached", pt.$("send-btn").disabled === true);
 
@@ -1677,9 +1750,9 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     check("pictures: a fourth later is refused politely", pt.S().attach.length === 3 && /up to 3/i.test(pt.$("toast").textContent));
 
     pt = await picBoot();
-    await pt.w.TapanHost.addPictures([pic("notes.pdf", "application/pdf")]);
-    check("pictures: a non-picture file is refused with a plain reason and nothing is attached", pt.S().attach.length === 0 && /not a picture/i.test(pt.$("toast").textContent));
-    await pt.w.TapanHost.addPictures([pic("good.jpg"), pic("notes.pdf", "application/pdf")]);
+    await pt.w.TapanHost.addPictures([pic("notes.zip", "application/zip")]);
+    check("pictures: a file that is neither a picture nor a document is refused with a plain reason", pt.S().attach.length === 0 && /I can read pictures/.test(pt.$("toast").textContent));
+    await pt.w.TapanHost.addPictures([pic("good.jpg"), pic("notes.zip", "application/zip")]);
     check("pictures: a mixed drop keeps the pictures and says what was skipped", pt.S().attach.length === 1 && /skipped/i.test(pt.$("toast").textContent));
 
     pt = await picBoot();
@@ -2135,6 +2208,179 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     sp.say(sp.sockets[sp.sockets.length - 1], { type: "final", text: "code and a table" }); await wait(20);
     check("chat: wide code blocks and tables in a reply can be scrolled from the keyboard", [...sp.chat().querySelectorAll(".bubble pre, .bubble table")].length === 2 && [...sp.chat().querySelectorAll(".bubble pre, .bubble table")].every((el) => el.getAttribute("tabindex") === "0"));
     check("search pop-up: notes and stored answers are treated the same way", /el\.tabIndex = -1/.test(fs.readFileSync(ROOT + "panel-kit.js", "utf8")) && /answer\.tabIndex = -1/.test(fs.readFileSync(ROOT + "settings-connect.js", "utf8")));
+  }
+
+  // ── Approval cards ────────────────────────────────────────────────
+  {
+    const card = (over = {}) => ({ id: 7, kind: "calendar_event", label: "Calendar event", title: "Calendar event: Review", status: "pending", source: "chat", outside: false, result: null,
+      details: [{ label: "Event", value: "Review" }, { label: "Starts", value: "Mon 4 Mar 2030, 15:00" }], ...over });
+    let pendingCards = [card()];
+    const posts = [];
+    const open = async (decided, opts = {}) => {
+      const t = boot({ routes: m0Routes({ "GET /api/actions": () => ({ actions: pendingCards }), "GET /api/history": { messages: [] }, "GET /api/briefing": {} }), ...opts });
+      const real = t.w.fetch;
+      t.w.fetch = async (url, o = {}) => {
+        if ((o.method || "GET") === "POST" && /\/api\/actions/.test(url)) {
+          posts.push({ url, body: o.body ? JSON.parse(o.body) : undefined });
+          if (/\/approve$/.test(url)) { pendingCards = []; return { ok: true, status: 200, json: async () => decided }; }
+          if (/\/reject$/.test(url)) { pendingCards = []; return { ok: true, status: 200, json: async () => card({ status: "rejected" }) }; }
+          const made = card({ id: 9, title: "made", details: [{ label: "Event", value: JSON.parse(o.body).payload.title || "x" }] });
+          pendingCards = [made]; return { ok: true, status: 200, json: async () => made };
+        }
+        return real(url, o);
+      };
+      authed(t); await wait(60);
+      t.reply = async () => { t.say(t.sockets[t.sockets.length - 1], { type: "final", text: "It is waiting for your approval." }); await wait(80); };
+      return t;
+    };
+    const approved = card({ status: "done", result: { message: "Ready. Open it in your calendar and tap Save there.", link: "https://calendar.google.com/calendar/render?action=TEMPLATE&text=Review", link_label: "Open in Google Calendar", file: { name: "event.ics", type: "text/calendar", content: "BEGIN:VCALENDAR" } } });
+    pendingCards = [card({ outside: true })];
+    let a = await open(approved);
+    await a.reply();
+    let node = a.chat().querySelector(".act-card");
+    check("approvals: a waiting card appears in the chat after the answer, with every detail", node && /Needs your OK/.test(node.textContent) && /Review/.test(node.textContent) && /15:00/.test(node.textContent));
+    check("approvals: a card made after outside content carries a warning", /Check every detail before approving/.test(node.textContent));
+    check("approvals: the card and its buttons are named for screen readers", /waiting for your approval/.test(node.getAttribute("aria-label")) && [...node.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")).join("|") === "Approve: Calendar event: Review|Dismiss: Calendar event: Review");
+    check("approvals: showing a card does nothing by itself", posts.length === 0);
+    await a.reply();
+    check("approvals: the same card is not added twice", a.chat().querySelectorAll(".act-card").length === 1);
+    node.querySelector(".wide-btn").click(); await wait(100);
+    node = a.chat().querySelector(".act-card");
+    check("approvals: Approve posts once and shows what happened", posts.length === 1 && /\/api\/actions\/7\/approve$/.test(posts[0].url) && /tap Save there/.test(node.textContent));
+    const link = node.querySelector("a");
+    check("approvals: the calendar link opens safely in a new tab", link && link.href.startsWith("https://calendar.google.com/") && link.target === "_blank" && /noopener/.test(link.rel));
+    let saved = null; a.w.URL.createObjectURL = (b) => { saved = b; return "blob:x"; }; a.w.URL.revokeObjectURL = () => {}; let named = ""; a.w.HTMLAnchorElement.prototype.click = function () { named = this.download; };
+    [...node.querySelectorAll("button")].find((b) => /ics/.test(b.textContent)).click();
+    check("approvals: the event can be downloaded as an .ics file", named === "event.ics" && saved && saved.type === "text/calendar");
+    posts.length = 0; pendingCards = [card({ id: 8, outside: false })];
+    a = await open(card({ id: 8, status: "done", result: { message: "ok", link: "https://evil.example/steal", link_label: "Click me" } })); await a.reply();
+    a.chat().querySelector(".act-card .wide-btn").click(); await wait(100);
+    check("approvals: a result can never turn into an arbitrary link on the page", !a.chat().querySelector(".act-card a"));
+    pendingCards = [card()]; posts.length = 0; a = await open(approved); await a.reply();
+    [...a.chat().querySelectorAll(".act-card button")].find((b) => b.textContent === "Dismiss").click(); await wait(100);
+    check("approvals: Dismiss rejects and says nothing was done", /\/reject$/.test(posts[0].url) && /Nothing was done/.test(a.chat().textContent));
+
+    pendingCards = [card()]; posts.length = 0; a = await open(approved);
+    a.$("today-btn").click(); await wait(150);
+    const today = a.$("panel-today");
+    check("approvals: Today lists what is waiting for you", /Waiting for you \(1\)/.test(today.textContent) && today.querySelector(".act-card"));
+    [...today.querySelectorAll("button")].find((b) => b.textContent === "+ Calendar event").click(); await wait(80);
+    const form = today.querySelector('form[aria-label="New calendar event"]');
+    check("approvals: you can write an event yourself, with sensible defaults", form && form.querySelector('[name="duration_minutes"]').value === "30" && form.querySelector('[name="start"]').type === "datetime-local" && [...form.querySelectorAll("input, textarea")].every((i) => i.closest("label")));
+    const set = (n, v) => { const i = form.querySelector(`[name="${n}"]`); i.value = v; i.dispatchEvent(new a.w.Event("input", { bubbles: true })); };
+    set("title", "Dentist"); set("start", "2030-03-04T15:00");
+    form.dispatchEvent(new a.w.Event("submit", { bubbles: true, cancelable: true })); await wait(150);
+    const made = posts.find((p) => /\/api\/actions$/.test(p.url));
+    check("approvals: your event becomes a card to check first (nothing is created yet)", made && made.body.kind === "calendar_event" && made.body.payload.title === "Dentist" && made.body.payload.duration_minutes === 30 && /Waiting for you/.test(today.textContent));
+    [...today.querySelectorAll("button")].find((b) => b.textContent === "+ Email draft").click(); await wait(80);
+    check("approvals: the email form says plainly that nothing is sent", /Nothing is ever sent from here/.test(today.textContent));
+
+    // approving on Today must not make the link, the file or the error disappear with the card
+    pendingCards = [card()]; posts.length = 0; a = await open(approved);
+    a.$("today-btn").click(); await wait(150);
+    const day = a.$("panel-today");
+    day.querySelector(".act-card .wide-btn").click(); pendingCards = [approved]; await wait(250);
+    check("approvals: after Approve on Today the calendar link and the file are still there", day.querySelector('.act-card a[href^="https://calendar.google.com/"]') && [...day.querySelectorAll(".act-card button")].some((b) => /ics/.test(b.textContent)) && /Approved in the last day/.test(day.textContent) && !/Waiting for you/.test(day.textContent));
+    check("approvals: Today asks the server for what is waiting and what was just decided", a.calls.some((c) => c.url === "/api/actions?status=recent"));
+    [...day.querySelectorAll(".act-card button")].find((b) => b.textContent === "Hide").click(); await wait(150);
+    check("approvals: a decided card can be hidden", !day.querySelector(".act-card"));
+    pendingCards = [card({ id: 11, status: "failed", result: { message: "No email is connected." } })]; a = await open(approved);
+    a.$("today-btn").click(); await wait(150);
+    check("approvals: a card that failed says why on Today", /No email is connected/.test(a.$("panel-today").textContent));
+    pendingCards = [card()]; a = await open(approved);
+    a.$("today-btn").click(); await wait(150);
+    check("approvals: the card script never injects HTML", !/innerHTML|insertAdjacentHTML|outerHTML|onclick=/.test(actionsJs));
+  }
+
+  // ── Documents in chat ─────────────────────────────────────────────
+  {
+    const uploads = [];
+    const open = async (status = 200) => {
+      const t = boot({ routes: navRoutes() });
+      const real = t.w.fetch;
+      t.w.fetch = async (url, o = {}) => {
+        if ((o.method || "GET") === "POST" && /\/api\/documents/.test(url)) { uploads.push({ url, headers: o.headers, body: o.body }); return { ok: status === 200, status, json: async () => (status === 200 ? { id: 1, name: "policy.pdf", pages: 3 } : { detail: "That PDF is password protected." }) }; }
+        return real(url, o);
+      };
+      authed(t); await wait(30);
+      t.w.TapanHost.imageTools.prepare = async (f) => ({ dataUrl: "data:image/jpeg;base64,/9j/", preview: "blob:p", name: f.name });
+      return t;
+    };
+    let t = await open();
+    check("documents: the paperclip accepts documents as well as pictures", /\.pdf/.test(t.$("file-input").accept) && /\.docx/.test(t.$("file-input").accept) && /document/.test(t.$("attach-btn").getAttribute("aria-label")));
+    await t.w.TapanHost.addPictures([{ name: "policy.pdf", type: "application/pdf", size: 2000 }]);
+    check("documents: a PDF is saved to your documents, not attached to the message", uploads.length === 1 && /name=policy\.pdf/.test(uploads[0].url) && t.S().attach.length === 0);
+    check("documents: the chat confirms it and invites questions", /Saved/.test(t.chat().textContent) && /3 pages/.test(t.chat().textContent) && /Ask me anything/.test(t.chat().textContent));
+    await t.w.TapanHost.addPictures([{ name: "lease.docx", type: "", size: 100 }, { name: "photo.jpg", type: "image/jpeg", size: 10 }]);
+    check("documents: a mixed selection splits correctly", uploads.length === 2 && t.S().attach.length === 1);
+    uploads.length = 0;
+    await t.w.TapanHost.addPictures([{ name: "huge.pdf", type: "application/pdf", size: 9000000 }]);
+    check("documents: a file that is too big is refused before uploading", uploads.length === 0 && /larger than 8 MB/.test(t.$("toast").textContent));
+    t = await open(400);
+    await t.w.TapanHost.addPictures([{ name: "locked.pdf", type: "application/pdf", size: 10 }]);
+    check("documents: the server's reason is shown", /password protected/.test(t.$("toast").textContent));
+  }
+
+  // ── Settings: nudges, documents, plug-ins ─────────────────────────
+  {
+    const writes = [];
+    let docs = [{ id: 1, name: "policy.pdf", pages: 2 }];
+    let plugins = [{ id: "tracker", name: "Tracker", url: "https://example.com/mcp", has_token: true, tools: [{ name: "get_issue", description: "Read one issue", mode: "ask" }] }];
+    const open = async (id) => {
+      const t = boot({ drawer: true, routes: m0Routes({ "GET /api/nudges": { enabled: false, meetings: true, minutes: 10, bills: true }, "GET /api/documents/search": { results: [{ document: "policy.pdf", page: 2, text: "Room rent limit is 4,000" }] },
+        "GET /api/documents": () => ({ documents: docs }), "GET /api/plugins": () => ({ plugins }), "GET /api/actions": { actions: [] } }) });
+      const real = t.w.fetch;
+      t.w.fetch = async (url, o = {}) => {
+        const method = (o.method || "GET").toUpperCase();
+        if (method !== "GET" && /\/api\/(nudges|documents|plugins)/.test(url)) {
+          writes.push({ method, url, body: typeof o.body === "string" ? JSON.parse(o.body) : o.body });
+          if (/nudges\/check$/.test(url)) return { ok: true, status: 200, json: async () => ({ meetings: 1, bills: 2, problems: [] }) };
+          return { ok: true, status: 200, json: async () => ({ ...(typeof o.body === "string" ? JSON.parse(o.body) : {}), name: "new.pdf" }) };
+        }
+        return real(url, o);
+      };
+      authed(t); await wait(40);
+      t.$("today-btn").click(); t.$("tab-settings").click(); await wait(120);
+      const sec = [...t.$("panel-settings").querySelectorAll("details.set-sec")].find((d) => d.dataset.id === id);
+      sec.open = true; sec.dispatchEvent(new t.w.Event("toggle")); await wait(150);
+      t.body = sec.querySelector(".set-body");
+      t.button = (re) => [...t.body.querySelectorAll("button")].find((b) => re.test(b.getAttribute("aria-label") || b.textContent));
+      return t;
+    };
+    let n = await open("nudges");
+    check("nudges: explains what it does, needs connections, and starts off", /no AI needed/.test(n.body.textContent) && /Connections/.test(n.body.textContent) && n.body.querySelector('[name="nudges-on"]').checked === false);
+    n.body.querySelector('[name="nudges-on"]').checked = true; n.body.querySelector('[name="nudges-minutes"]').value = "15";
+    n.body.querySelector("form").dispatchEvent(new n.w.Event("submit", { bubbles: true, cancelable: true })); await wait(100);
+    check("nudges: saving sends every choice", writes[0].method === "PUT" && writes[0].body.enabled === true && writes[0].body.minutes === 15 && writes[0].body.bills === true);
+    n.button(/Check now/).click(); await wait(120);
+    check("nudges: 'Check now' reports what was found", /1 meeting heads-up · 2 payments found/.test(n.body.textContent));
+    const sent = writes.length;
+    n.body.querySelector('[name="nudges-minutes"]').value = "2";
+    n.body.querySelector("form").dispatchEvent(new n.w.Event("submit", { bubbles: true, cancelable: true })); await wait(60);
+    check("nudges: minutes outside the range are explained and nothing is sent", /from 5 to 120/.test(n.body.textContent) && writes.length === sent);
+
+    writes.length = 0;
+    let d = await open("documents");
+    check("documents: says only text is kept and where passages go", /Only the text is kept/.test(d.body.textContent) && /sent to the AI model provider/.test(d.body.textContent) && /policy\.pdf · 2 pages/.test(d.body.textContent));
+    const q = d.body.querySelector('[name="document-query"]'); q.value = "room rent"; q.form.dispatchEvent(new d.w.Event("submit", { bubbles: true, cancelable: true })); await wait(120);
+    check("documents: search shows the passage with its file and page", /policy\.pdf · page 2/.test(d.body.textContent) && /4,000/.test(d.body.textContent));
+    const del = d.button(/^Delete the document policy\.pdf$/); del.click(); await wait(10);
+    check("documents: deleting needs a second tap", writes.length === 0);
+    del.click(); await wait(100);
+    check("documents: then deletes", writes[0].method === "DELETE" && /\/api\/documents\/1$/.test(writes[0].url));
+
+    writes.length = 0;
+    let p = await open("plugins");
+    check("plug-ins: warns to connect only trusted servers and explains the default", /Only connect servers you trust/.test(p.body.textContent) && /Ask me first/.test(p.body.textContent) && /Routines never use plug-ins/.test(p.body.textContent));
+    const sel = p.body.querySelector("select");
+    check("plug-ins: each tool has a named Off / Ask / Automatic choice, starting at Ask", sel.value === "ask" && sel.getAttribute("aria-label") === "When may get_issue run?" && [...sel.options].map((o) => o.value).join() === "off,ask,auto");
+    sel.value = "auto"; sel.dispatchEvent(new p.w.Event("change", { bubbles: true })); await wait(100);
+    check("plug-ins: changing it saves", writes[0].method === "PATCH" && /plugins\/tracker\/tools\/get_issue$/.test(writes[0].url) && writes[0].body.mode === "auto");
+    check("plug-ins: the token box hides what you type", p.body.querySelector('[name="plugin-token"]').type === "password");
+    writes.length = 0; p.body.querySelector('[name="plugin-name"]').value = "Notes"; p.body.querySelector('[name="plugin-url"]').value = "https://n.example/mcp";
+    p.body.querySelector('form[aria-label="Connect a plug-in"]').dispatchEvent(new p.w.Event("submit", { bubbles: true, cancelable: true })); await wait(100);
+    check("plug-ins: connecting sends the name and address", writes[0].method === "POST" && writes[0].body.url === "https://n.example/mcp");
+    check("settings (more): the script never injects HTML", !/innerHTML|insertAdjacentHTML|outerHTML|onclick=/.test(moreJs));
   }
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL UI TESTS PASSED");

@@ -14,3 +14,4 @@ psycopg[binary,pool]>=3.2  # Postgres backend (Supabase); only imported when TAP
 tzdata>=2024.1  # IANA timezones on Windows / slim containers
 icalendar>=6.0  # calendar connector (read only, private ICS address)
 recurring-ical-events>=3.3  # expands repeating calendar events
+pypdf>=5.0  # reads text from uploaded PDF documents

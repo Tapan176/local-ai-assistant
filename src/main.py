@@ -38,6 +38,7 @@ from src.core.self_reflection import SelfReflectionEngine
 from src.core.state_manager import StateManager
 from src.core.data_inspector import DataInspector
 from src.core.result_verifier import ResultVerifier
+from src.integrations import testhosts
 from src.integrations.telegram import TelegramBridge
 from src.interfaces.cli import run_cli as run_cli_interface
 from src.interfaces.websocket_api import create_api
@@ -202,6 +203,8 @@ async def build_runtime(settings: Settings | None = None) -> Runtime:
     scheduler = ReminderScheduler(sqlite_store, settings, push=notifier)
     if settings.agent_enabled and settings.llm_provider.lower() != "mock":
         scheduler.agent = agent                       # routines run through the agent (read-only tools)
+    scheduler.http = http
+    testhosts.configure(settings)
 
     return Runtime(
         settings=settings,

@@ -18,6 +18,24 @@ const api = async (path, method = "GET", body) => {
     return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 const llmLog = async () => (await (await fetch(LLM)).json()).requests;
+const fakes = async () => (await fetch(LLM)).json();
+const IMAP = `127.0.0.1:${process.env.E2E_IMAP_PORT || 8895}`;
+// a small real two-page PDF (invented policy text)
+function pdf(pages) {
+    const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"], kids = [];
+    for (const text of pages) {
+        const stream = "BT /F1 11 Tf 50 760 Td 14 TL " + text.split("\n").map((l) => `(${l.replace(/[()\\]/g, "\\$&")}) Tj T*`).join(" ") + " ET";
+        objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+        objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length} 0 R >>`);
+        kids.push(objects.length);
+    }
+    objects[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+    let out = "%PDF-1.4\n"; const offsets = [];
+    objects.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+    const xref = out.length;
+    out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("") + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(out, "latin1");
+}
 const llmMode = (mode) => fetch(LLM + "/control", { method: "POST", body: JSON.stringify({ mode }) });
 const day = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10);
 
@@ -75,6 +93,15 @@ const chat = async (page) => { const wide = (await page.viewportSize()).width > 
 const text = (page, sel) => page.locator(sel).innerText();
 const noSideways = async (page, where) => check(`${page.label}: ${where} does not scroll sideways`, !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/e2e-${page.label}-${name}.png` }); };
+// approve the newest card that is still waiting, and return what it says afterwards
+async function approveNewest(page, match) {
+    const card = page.locator("#chat-history .act-card", { hasText: match }).filter({ has: page.getByRole("button", { name: /^Approve:/ }) }).last();
+    await card.waitFor({ timeout: 15000 });
+    const id = await card.getAttribute("data-action");
+    await card.getByRole("button", { name: /^Approve:/ }).click();
+    await page.waitForFunction((i) => { const n = document.querySelector(`#chat-history .act-card[data-action="${i}"]`); return n && n.querySelector(".act-result"); }, id, { timeout: 20000 });
+    return page.locator(`#chat-history .act-card[data-action="${id}"]`).innerText();
+}
 async function openSetting(page, id) {
     await nav(page, "settings");
     await page.waitForSelector(`#panel-settings details[data-id="${id}"] > summary`);
@@ -206,6 +233,83 @@ async function openSetting(page, id) {
     check("status: shows the AI model answering", /openrouter/i.test(await text(page, box)));
     await shot(page, "settings"); await noSideways(page, "settings");
 
+    // ═════ approval cards, nudges, documents, plug-ins ═════
+    await chat(page);
+    // connections: a calendar added on screen; the mailbox through the API (the test mail server is not in the provider list)
+    box = await openSetting(page, "connections");
+    await page.locator(`${box} input[name="calendar-name"]`).fill("Work");
+    await page.locator(`${box} input[name="calendar-url"]`).fill(`${LLM}/calendar.ics`);
+    await page.locator(`${box} form[aria-label="Add a calendar"] button[type="submit"]`).click();
+    await page.waitForFunction(() => /Work · 127\.0\.0\.1/.test(document.getElementById("panel-settings").textContent), null, { timeout: 15000 }).catch(() => {});
+    check("calendar: connected on screen", (await api("/api/connections")).body.calendars.length === 1);
+    const mailbox = await api("/api/connections/email", "POST", { address: "me@example.com", password: "abcd".repeat(4), host: IMAP });
+    check("email: connected to the mail server over IMAP", mailbox.status === 200, JSON.stringify(mailbox.body));
+    box = await openSetting(page, "nudges");
+    await page.locator(`${box} input[name="nudges-on"]`).check();
+    await page.locator(`${box} form button[type="submit"]`).click(); await page.waitForTimeout(800);
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.waitForFunction(() => /payment/.test(document.querySelector('#panel-settings details[data-id="nudges"]').textContent) && !/Looking/.test(document.querySelector('#panel-settings details[data-id="nudges"]').textContent), null, { timeout: 30000 }).catch(() => {});
+    const nudged = await text(page, box);
+    check("nudges: a meeting is announced and a bill is found in email", /1 meeting heads-up · 1 payment found/.test(nudged), nudged.slice(-120));
+    await page.waitForFunction(() => /Design review/.test(document.getElementById("chat-history").textContent), null, { timeout: 25000 }).catch(() => {});
+    check("nudges: the meeting heads-up arrives in the chat", /In \d+ min: Design review/.test(await text(page, "#chat-history")));
+    check("nudges: a second look does not repeat them", JSON.stringify((await api("/api/nudges/check", "POST")).body) === JSON.stringify({ meetings: 0, bills: 0, problems: [] }));
+    const before0 = (await api("/api/export")).body.counts.reminders;
+    const bill = await approveNewest(page, "electricity bill");
+    check("approval: the bill card says it came from outside content, and approving it creates the reminder", /Check every detail/.test(bill) && /Reminder set for/.test(bill) && (await api("/api/export")).body.counts.reminders === before0 + 1, bill);
+
+    // calendar event proposed in chat
+    const count1 = (await api("/api/export")).body.counts.reminders;
+    await ask(page, "put the dentist in my calendar tomorrow at 3pm", /approv/);
+    check("approval: nothing happens before approval", (await api("/api/export")).body.counts.reminders === count1 && (await api("/api/actions")).body.actions.length === 1);
+    await nav(page, "today");
+    await page.waitForSelector("#panel-today .act-card", { timeout: 10000 }).catch(() => {});
+    check("today: the card is listed under 'Waiting for you'", /Waiting for you \(1\)/.test(await text(page, "#panel-today")));
+    await shot(page, "today-approvals"); await chat(page);
+    const event = await approveNewest(page, "Dentist");
+    const href = await page.locator("#chat-history .act-card a").last().getAttribute("href");
+    check("approval: the event gives a pre-filled Google Calendar link and a reminder", /tap Save there/.test(event) && /^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&text=Dentist/.test(href) && (await api("/api/export")).body.counts.reminders === count1 + 1, href);
+
+    // email draft
+    await ask(page, "draft an email to asha about friday", /approv/);
+    check("email: no draft exists before approval", (await fakes()).drafts.length === 0);
+    const draft = await approveNewest(page, "Friday plan");
+    const saved = (await fakes()).drafts;
+    check("email: approving saves one draft to the Drafts folder (nothing is sent)", saved.length === 1 && /Drafts/.test(saved[0].command) && /\\Draft/.test(saved[0].command) && /To: asha@example\.com/.test(saved[0].message) && /has not been sent/.test(draft), draft);
+    await shot(page, "cards");
+
+    // documents
+    await page.setInputFiles("#file-input", { name: "health-policy.pdf", mimeType: "application/pdf", buffer: pdf(["Health insurance policy\nThe annual premium is Rs 12,500.", "Room rent limit is Rs 4,000 per day."]) });
+    await page.waitForFunction(() => /Saved health-policy\.pdf/.test(document.getElementById("chat-history").textContent), null, { timeout: 20000 }).catch(() => {});
+    check("documents: a PDF attached in chat is saved", /Saved health-policy\.pdf to your documents \(2 pages\)/.test((await text(page, "#chat-history")).replace(/\*/g, "")));
+    const rent = await ask(page, "what is the room rent limit in my policy", /room rent/);
+    check("documents: a question about it is answered from the document", /Rs 4,000/.test(rent), rent);
+    box = await openSetting(page, "documents");
+    await page.locator(`${box} input[name="document-query"]`).fill("annual premium"); await page.locator(`${box} input[name="document-query"]`).press("Enter"); await page.waitForTimeout(1200);
+    check("documents: search shows file and page", /health-policy\.pdf · page 1/.test(await text(page, box)) && /12,500/.test(await text(page, box)));
+    await shot(page, "documents"); await noSideways(page, "documents");
+
+    // plug-ins
+    box = await openSetting(page, "plugins");
+    await page.locator(`${box} input[name="plugin-name"]`).fill("Tracker");
+    await page.locator(`${box} input[name="plugin-url"]`).fill(`${LLM}/mcp`);
+    await page.locator(`${box} form[aria-label="Connect a plug-in"] button[type="submit"]`).click();
+    await page.waitForSelector(`${box} .mcp-tool select`, { timeout: 15000 });
+    check("plug-ins: connecting lists the tools, all on 'Ask me first'", (await page.$$eval(`${box} .mcp-tool select`, (s) => s.map((x) => x.value))).join() === "ask,ask");
+    await chat(page);
+    await ask(page, "create an issue called e2e bug", /approv/);
+    check("plug-ins: an 'ask' tool is not run before approval", (await fakes()).mcp_calls.length === 0);
+    const issue = await approveNewest(page, "create_issue");
+    check("plug-ins: approving runs it once and shows the answer", (await fakes()).mcp_calls.length === 1 && /Tracker handled create_issue/.test(issue), issue);
+    box = await openSetting(page, "plugins");
+    await page.locator(`${box} select[aria-label="When may get_issue run?"]`).selectOption("auto"); await page.waitForTimeout(800);
+    await chat(page);
+    const looked = await ask(page, "look up issue 5", /Tracker handled/);
+    check("plug-ins: an automatic tool runs at once", (await fakes()).mcp_calls.length === 2 && /Tracker handled get_issue/.test(looked), looked);
+    await shot(page, "plugins"); await noSideways(page, "plug-ins");
+    log = await llmLog();
+    check("plug-ins: the model was offered the connected tools", log.some((r) => r.tools.includes("mcp__tracker__get_issue")));
+
     // picture
     await page.setInputFiles("#file-input", { name: "receipt.png", mimeType: "image/png", buffer: png() });
     await page.waitForSelector("#attach-tray li img", { timeout: 10000 });
@@ -271,6 +375,8 @@ async function openSetting(page, id) {
     await llmMode("402");
     const basic = await ask(page, "Give me a briefing on my day", /basic mode/);
     check("no credit: the app says why, in basic mode, and still gives the day", /basic mode/.test(basic) && /out of credit/.test(basic) && /Good morning/.test(basic), basic);
+    const doc = await ask(page, "what is the room rent limit in my policy", /passages/);
+    check("no credit: a document question still gets the passages, with file and page", /health-policy\.pdf, page 2/.test(doc) && /4,000/.test(doc), doc);
     const spend = await ask(page, "I spent 500 on lunch", /basic mode/);
     const now = await count();
     check("no credit: nothing is written on a guess", /not changed anything/.test(spend) && now.ex_spend === was.ex_spend && now.reminders === was.reminders && now.financial_transactions === was.financial_transactions);

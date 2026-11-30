@@ -27,14 +27,21 @@ services:
         generateValue: true
       - key: TAPAN_DATABASE_URL       # Supabase -> Connect -> "Session pooler" URI (the IPv4-compatible one)
         sync: false
-      - key: TAPAN_LLM_PROVIDER
-        value: openrouter
+      - key: TAPAN_LLM_PROVIDER       # asked first: nvidia | openrouter | omniroute. The others that have a key are fallbacks.
+        value: nvidia
+      - key: NVIDIA_API_KEY           # build.nvidia.com -> API key
+        sync: false
       - key: OPENROUTER_API_KEY
         sync: false
       - key: TAPAN_OPENROUTER_MODEL
         value: anthropic/claude-haiku-5.5
       - key: TAPAN_OPENROUTER_FALLBACK_MODEL
         value: deepseek/deepseek-v4.1-flash
+      # Fallback provider, used when OpenRouter fails: your own OmniRoute gateway (leave both blank to skip it).
+      - key: TAPAN_OMNIROUTE_URL      # the /v1 root, e.g. https://your-gateway.example.com/v1
+        sync: false
+      - key: OMNIROUTE_API_KEY
+        sync: false
       - key: TAPAN_TIMEZONE           # reminders and "tomorrow" depend on this
         value: Asia/Kolkata
       - key: TAPAN_USER_NAME

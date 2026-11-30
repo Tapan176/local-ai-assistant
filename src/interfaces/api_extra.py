@@ -16,7 +16,7 @@ from src.agent import actions, timeutil, weather
 from src.agent import digest, expenses
 from src.agent import export as data_export
 from src.config.settings import Settings
-from src.interfaces import api_connect, api_expenses, api_graph, api_learning, api_telegram, api_workspace
+from src.interfaces import api_actions, api_connect, api_expenses, api_graph, api_learning, api_telegram, api_workspace
 
 CLIENT_REPORT_LIMIT = 8
 
@@ -69,6 +69,7 @@ def register(app: FastAPI, *, runtime: Any, settings: Settings, require_auth: Ca
     api_graph.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
     api_learning.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
     api_connect.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
+    api_actions.register(app, runtime=runtime, settings=settings, require_auth=require_auth, limiter=limiter)
 
     @app.get("/api/digest", dependencies=[Depends(require_auth)])
     async def digest_get() -> dict[str, Any]:
@@ -177,7 +178,7 @@ def register(app: FastAPI, *, runtime: Any, settings: Settings, require_auth: Ca
                 "environment": settings.environment, "database": "postgres" if settings.database_url else "sqlite",
                 "python": platform.python_version(), "now": now.isoformat(timespec="seconds"), "timezone": settings.timezone or "system",
             },
-            "llm": {"provider": settings.llm_provider, "model": settings.openrouter_model, **(chat.stats if chat else {}), "problem": chat.explain_failure() if chat and hasattr(chat, "explain_failure") else ""},
+            "llm": {"provider": settings.llm_provider, "model": next((e.models[0] for e in chat.endpoints() if e.models), "") if chat and hasattr(chat, "endpoints") else "", **(chat.stats if chat else {}), "problem": chat.explain_failure() if chat and hasattr(chat, "explain_failure") else ""},
             "scheduler": {
                 **(scheduler.stats if scheduler else {}), "poll_seconds": settings.reminder_poll_seconds,
                 "pending": len(dues), "overdue_pending": overdue, "next_due": upcoming.isoformat(timespec="minutes") if upcoming else None,

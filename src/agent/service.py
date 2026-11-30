@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from src.agent import digest, recurrence, routines, timeutil, vision
+from src.agent import digest, documents, intent, nudges, recurrence, routines, timeutil, vision
 from src.agent.loop import AgentLoop, EventCallback, summarize_steps
 from src.config.settings import Settings
 from src.core.orchestrator import Orchestrator
@@ -110,7 +110,24 @@ class AgentOrchestrator:
         else:
             text = (f"{head}\n\nYour reminders will still fire and the Today, Money, Work and Growth screens still work. "
                     "Please try this again in a few minutes.")
+            found = await self._from_documents(user_text)
+            if found:
+                text = f"{head}\n\n{found}"
         return OrchestratorResponse(session_id=session_id, text=text, action_type="respond", tool_used=None, debug={"mode": "legacy", "basic": True})
+
+    async def _from_documents(self, user_text: str) -> str:
+        """Document search needs no model: in basic mode a question about an uploaded file still gets the matching passages."""
+        try:
+            hits = await documents.search(self.agent.store, user_text, 3)
+        except Exception:
+            logger.exception("Basic-mode document search failed")
+            return ""
+        asked = any(name == "search_documents" for name, _ in intent.plan(user_text, {"search_documents"}))
+        hits = [h for h in hits if asked or h["matched"] >= 2]
+        if not hits:
+            return ""
+        passages = "\n\n".join(f"• {h['document']}, page {h['page']}: “{h['text']}”" for h in hits)
+        return f"These passages in your documents match your question:\n\n{passages}"
 
     async def _remember_turn(self, session_id: str, user_text: str, assistant_text: str, steps: list, model: str = "") -> None:
         try:
@@ -143,6 +160,10 @@ class ReminderScheduler:
         self.agent: Any = None                     # set by the app: routines need the agent, reminders do not
         self._routines_checked = float("-inf")
         self._routine_tasks: set[asyncio.Task] = set()
+        self.http: Any = None                      # set by the app: nudges read the calendar
+        self._nudges_checked = float("-inf")
+        self._bills_checked = float("-inf")
+        self._nudge_task: asyncio.Task | None = None
         # Heartbeat shown on the Status screen: lets you tell "server was asleep" from "scheduler is broken".
         self.stats: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "ticks": 0, "last_tick_at": None,
                                       "fired_total": 0, "last_fired_at": None, "errors": 0, "last_error": None}
@@ -170,7 +191,29 @@ class ReminderScheduler:
                 logger.exception("Reminder scheduler tick failed")
             await self._digest()
             await self._routines()
+            self._start_nudges()
             await asyncio.sleep(self.settings.reminder_poll_seconds)
+
+    def _start_nudges(self) -> None:
+        """Meeting heads-ups every minute, bills in email every hour; in the background so reminders never wait for a mail server."""
+        if self.http is None or time.monotonic() - self._nudges_checked < 60 or (self._nudge_task and not self._nudge_task.done()):
+            return
+        self._nudges_checked = time.monotonic()
+        self._nudge_task = asyncio.create_task(self._nudges(), name="nudges")
+
+    async def _nudges(self) -> None:
+        try:
+            config = await nudges.get_config(self.store)
+            if not config["enabled"]:
+                return
+            if config["meetings"]:
+                await nudges.meetings(self.store, self.settings, self.http, self.push, config["minutes"])
+            if config["bills"] and time.monotonic() - self._bills_checked >= 3600:
+                self._bills_checked = time.monotonic()
+                await nudges.bills(self.store, self.settings, self.push)
+            self.stats["nudges_checked_at"] = datetime.now(timezone.utc).isoformat()
+        except Exception:
+            logger.exception("Checking nudges failed")
 
     async def _routines(self) -> None:
         """Start any routine that is due. Each runs on its own (a model call takes a while; reminders must not wait for it)."""

@@ -179,7 +179,7 @@ def create_api(
             "auth_required": bool(settings.api_token),
             "database": "postgres" if settings.database_url else "sqlite",
             "llm_provider": settings.llm_provider,
-            "llm_key_configured": bool(settings.openrouter_api_key or settings.omniroute_api_key),
+            "llm_key_configured": bool(settings.openrouter_api_key or settings.nvidia_api_key or settings.omniroute_api_key),
         }
 
     @app.get("/health/details", dependencies=[Depends(require_auth)])
