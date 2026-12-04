@@ -83,6 +83,38 @@
 
     register('memory-graph', 'Memory graph', (container) => render(container, ''), { order: 30 });
 
+    // ── Saved memories: the personal facts saved from chat, grouped by category ───
+    async function renderMemories(container) {
+        await guarded(container, async () => {
+            const data = await host().api('/api/memories');
+            container.replaceChildren();
+            container.appendChild(note('Personal facts saved from chat. Work notes, journal entries and skills are on their own screens (Work, Growth, Skills).'));
+            if (!data.memories.length) {
+                container.appendChild(note('Nothing saved yet.'));
+                return;
+            }
+            container.appendChild(note(data.total > data.memories.length ? `Newest ${data.memories.length} of ${data.total}` : `${data.total} saved`));
+            const groups = new Map();
+            data.memories.forEach((m) => groups.set(m.category, [...(groups.get(m.category) || []), m]));
+            [...groups.keys()].sort().forEach((category) => {
+                container.appendChild(el('strong', 'graph-kind', `${category} (${groups.get(category).length})`));
+                const ul = el('ul', 'graph-list');
+                groups.get(category).forEach((m) => {
+                    const li = el('li', 'graph-node');
+                    li.appendChild(el('p', 'graph-summary', m.content));
+                    li.appendChild(danger('Forget', 'Tap again to forget', `Forget: ${m.content}`, async () => {
+                        try { await host().api(`/api/memories/${m.id}`, { method: 'DELETE' }); host().toast('Forgotten'); } catch (err) { host().toast('Could not forget that. Try again.', 3500); }
+                        renderMemories(container);
+                    }));
+                    ul.appendChild(li);
+                });
+                container.appendChild(ul);
+            });
+            container.appendChild(button('Refresh', () => renderMemories(container)));
+        });
+    }
+    register('memories', 'Saved memories', renderMemories, { order: 29 });
+
     // ── Your data: one file with everything (a readable backup, and the way out) ─
     function renderData(container) {
         container.replaceChildren();

@@ -1850,6 +1850,29 @@ const authed = (t, s = t.sockets[t.sockets.length - 1]) => { t.open(s); t.say(s,
     check("graph: an empty graph explains how to fill it", /Nothing yet/.test(gg.body.textContent) && /tell the assistant/i.test(gg.body.textContent));
   }
 
+  // ── Saved memories (Settings) ─────────────────────────────────────
+  {
+    let rows = [{ id: 2, content: "Prefers tea <b>strong</b>", category: "preference" }, { id: 1, content: "Lives in Lisbon", category: "profile" }];
+    const gone = [];
+    const mm = boot({ drawer: true, routes: m0Routes({
+      "GET /api/memories": () => ({ memories: rows, total: rows.length }),
+      "DELETE /api/memories/": (url) => { gone.push(url); rows = rows.filter((r) => !url.endsWith("/" + r.id)); return { ok: true }; },
+    }) });
+    authed(mm); await wait(40);
+    mm.$("today-btn").click(); mm.$("tab-settings").click(); await wait(120);
+    const sec = [...mm.$("panel-settings").querySelectorAll("details")].find((d) => d.dataset.id === "memories");
+    check("memories: Settings has a Saved memories section", !!sec && /Saved memories/.test(sec.querySelector("summary").textContent));
+    sec.open = true; sec.dispatchEvent(new mm.w.Event("toggle")); await wait(120);
+    const body = sec.querySelector(".set-body");
+    check("memories: each fact is listed under its category", /preference \(1\)/.test(body.textContent) && /profile \(1\)/.test(body.textContent) && /Lives in Lisbon/.test(body.textContent));
+    check("memories: saved text is shown as text, never as markup", /<b>strong<\/b>/.test(body.textContent) && !body.querySelector("b"));
+    const first = body.querySelector("button.danger");
+    first.click(); await wait(10);
+    check("memories: the first tap deletes nothing", gone.length === 0);
+    first.click(); await wait(120);
+    check("memories: the second tap forgets that one and refreshes", gone.length === 1 && /\/api\/memories\/2$/.test(gone[0]) && !/Prefers tea/.test(body.textContent) && /Lives in Lisbon/.test(body.textContent));
+  }
+
   // ── Your data (export) ────────────────────────────────────────────
   {
     const dd = boot({ drawer: true, routes: m0Routes({ "GET /api/export": { exported_at: "2026-11-25T10:00:00+00:00", counts: { memories: 3, notes: 2 }, tables: {} } }) });

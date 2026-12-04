@@ -1,4 +1,4 @@
-"""Authenticated REST routes for the memory graph (view and clean up what the assistant has remembered)."""
+"""Authenticated REST routes for saved memories and the memory graph (view and clean up what the assistant has remembered)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,19 @@ def register(app: FastAPI, *, runtime: Any, settings: Settings, require_auth: Ca
             return await coro
         except expenses.ExpenseError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+    @app.get("/api/memories", dependencies=auth)
+    async def memory_list() -> dict[str, Any]:
+        rows = await store.fetchall("SELECT id, content, category, created_at FROM memories ORDER BY id DESC LIMIT 500")
+        total = (await store.fetchone("SELECT COUNT(*) AS n FROM memories"))["n"]
+        return {"memories": rows, "total": total}
+
+    @app.delete("/api/memories/{memory_id}", dependencies=auth)
+    async def memory_forget(memory_id: int) -> dict[str, bool]:
+        if not await store.fetchone("SELECT id FROM memories WHERE id = ?", (memory_id,)):
+            raise HTTPException(status_code=404, detail="No such memory.")
+        await store.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        return {"ok": True}
 
     @app.get("/api/graph", dependencies=auth)
     async def graph_overview(q: str = Query(default="", max_length=80)) -> dict[str, Any]:

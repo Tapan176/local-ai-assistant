@@ -376,8 +376,9 @@ def register(registry: SkillRegistry) -> None:
     )
     registry.add(
         "remember",
-        "Save a durable fact about the user (preferences, people, goals, routines) so it is recalled in future chats. "
-        "Use proactively whenever the user shares something worth remembering.",
+        "Save a durable personal fact about the user (identity, preferences, people, routines) so it is recalled in future chats. "
+        "Use proactively whenever the user shares something worth remembering. Not for work (add_work_note), goals or lessons "
+        "(save_growth_note) or skills (save_skill), which have their own screens. For several facts use save_items.",
         S(
             {
                 "content": {"type": "string", "description": "A self-contained fact, e.g. 'Prefers meetings after 11am'"},
